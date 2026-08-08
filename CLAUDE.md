@@ -29,7 +29,7 @@ INTENT → PLAN → INIT → DEV → VALIDATE → REVIEW → DEPLOY
 ### Services Forge (APIs HTTP sur 10.0.0.13:4080)
 | Service | Endpoint | Description |
 |---------|----------|-------------|
-| **Validation** | POST `/api/validate/{skill}` | 18 phases de validation, rapport structuré |
+| **Validation** | POST `/api/validate/{skill}` | 22 phases de validation, rapport structuré |
 | **Revue** | POST `/api/review/{skill}` | Revue multi-LLM (Groq+SambaNova+Gemini) |
 | **Déploiement** | POST `/api/deploy/{skill}` | Déploiement complet (git, SSH, systemd) |
 
@@ -39,12 +39,13 @@ INTENT → PLAN → INIT → DEV → VALIDATE → REVIEW → DEPLOY
 
 **IMPORTANT**: Votre code sera automatiquement validé par `curl -X POST http://10.0.0.13:4080/api/validate/brain3d`
 
-Le validator va checker **18 phases**. Lisez cette section pour éviter les erreurs.
+Le validator va checker **22 phases**. Lisez cette section pour éviter les erreurs.
 
 ### Phase 1: Structure (Fichiers Obligatoires)
 ❌ **ERREUR si**:
 - `CLAUDE.md` manquant (auto-généré, ne pas supprimer)
 - `API.md` manquant (documenter les endpoints)
+- `DIAGRAM.md` manquant (diagramme Mermaid architecture)
 - `manifest.json` manquant ou invalide
 - `src/main.py` manquant (point d'entrée FastAPI)
 - `.gitignore` manquant (sécurité)
@@ -55,8 +56,11 @@ brain3d/
 ├── CLAUDE.md              # Auto-généré - NE PAS MODIFIER
 ├── API.md                 # ← À CRÉER: documenter endpoints
 ├── ARCHITECTURE.md        # ← À CRÉER: structure du code
+├── DIAGRAM.md             # ← AUTO-GÉNÉRÉ: diagramme Mermaid architecture
+├── diagram.png            # ← RENDU: image du diagramme
 ├── TODO.md                # ← À CRÉER: tâches en cours
 ├── manifest.json          # Config (auto-généré)
+├── backup.json            # ← À CRÉER: stratégie de sauvegarde
 ├── .gitignore             # ← À CRÉER: patterns à ignorer
 └── src/main.py            # Point d'entrée
 ```
@@ -80,7 +84,7 @@ brain3d/
     "description": "Description courte du skill",
     "brain_area": "prefrontal",
     "routing": {
-      "port": 8000
+      "port": 8888
     }
   },
   "forge": {
@@ -89,6 +93,21 @@ brain3d/
   "heart": {
     "deployment": {
       "target_host": "10.0.0.44"
+    }
+  }
+}
+```
+
+**Déploiement multi-cible** (optionnel, remplace `target_host`) :
+```json
+{
+  "heart": {
+    "deployment": {
+      "targets": [
+        {"host": "10.0.0.44", "name": "OnyxSoma", "platform": "linux"},
+        {"host": "10.0.0.59", "name": "OnyxSynapse", "platform": "linux"}
+      ],
+      "default_target": "10.0.0.44"
     }
   }
 }
@@ -154,6 +173,129 @@ def deploy(skill_name: str, target: str) -> bool:
     pass
 ```
 
+### Phase 19: Health Check Cron (skills service uniquement)
+❌ **ERREUR si** (run_mode=service) :
+- `cron.json` manquant
+- Pas de tâche `daily-health-check` dans cron.json
+- Tâche désactivée
+
+✅ **Minimum requis** dans `cron.json` :
+```json
+{
+  "tasks": [
+    {
+      "id": "daily-health-check",
+      "name": "Daily Health Check",
+      "schedule": "0 0 * * *",
+      "command": {"type": "script", "script": "/opt/onyx/forge/bin/onyx-health-check"},
+      "timeout_seconds": 120,
+      "enabled": true,
+      "notify_on_failure": true
+    }
+  ]
+}
+```
+**Note**: Forge auto-injecte cette tâche au déploiement si absente. Mais `cron.json` doit exister.
+
+### Phase 20: Stratégie de Sauvegarde (skills service uniquement)
+❌ **ERREUR si** (run_mode=service) :
+- `backup.json` manquant
+- `strategy` invalide (doit être `active` ou `none`)
+- `strategy: active` sans entries
+- `data_type` invalide
+- `paths` manquant pour les types fichiers
+
+✅ **Comment créer `backup.json`** :
+
+**Étape 1** — Consulter onyx-recovery pour connaître les types et criticités :
+```bash
+curl -s http://10.0.0.44:8083/api/backup-targets | jq .
+```
+Recovery retourne les `data_types` disponibles (avec les champs requis par type),
+les niveaux de `criticality`, et des exemples de backup.json.
+**Ne jamais coder les types en dur** — toujours consulter cet endpoint.
+
+**Étape 2** — Auditer le skill pour identifier les données persistantes :
+- Bases de données (SQLite, Docker MySQL/PostgreSQL/MariaDB)
+- Fichiers de configuration (`config/`)
+- Fichiers générés (uploads, exports, rapports)
+- Volumes Docker
+- Collections Qdrant (snapshots API)
+- Si aucune donnée persistante → `strategy: "none"`
+
+**Étape 3** — Choisir le niveau de criticité pour chaque donnée :
+| Niveau | Copies | Offsite | Quand l'utiliser |
+|--------|--------|---------|------------------|
+| `critical` | 3 (NAS + Dropbox) | oui | Données irremplaçables (BDD métier, images médicales) |
+| `high` | 3 (NAS + Dropbox) | oui | Perte grave (BDD applicatives, configs critiques) |
+| `medium` | 2 (NAS) | non | Reconstructible mais coûteux (SQLite, fichiers générés) |
+| `low` | 1 (NAS hebdo) | non | Facilement reconstructible (cache, logs) |
+
+**Étape 4** — Rédiger `backup.json` avec une entry par donnée à sauvegarder.
+Chaque entry doit avoir une `description` explicite (utilisée dans le guide de restauration).
+
+✅ **Skill mono-cible avec données** :
+```json
+{
+  "strategy": "active",
+  "entries": [
+    {
+      "data_type": "config_files",
+      "paths": ["/opt/onyx/skills/brain3d/config/"],
+      "criticality": "medium",
+      "description": "Configuration du skill (connexions, paramètres)"
+    },
+    {
+      "data_type": "sqlite",
+      "paths": ["/opt/onyx/skills/brain3d/data/app.db"],
+      "criticality": "medium",
+      "description": "Base SQLite principale"
+    }
+  ]
+}
+```
+
+✅ **Skill sans données persistantes** :
+```json
+{
+  "strategy": "none",
+  "reason": "Service stateless, pas de données persistantes"
+}
+```
+
+✅ **Skill multi-cible** — ajouter `target_host` à chaque entry pour lier
+la sauvegarde à sa machine. Au déploiement, Forge ne registre que les entries
+qui correspondent à la cible en cours. Les descriptions doivent identifier la machine :
+```json
+{
+  "strategy": "active",
+  "entries": [
+    {
+      "data_type": "qdrant",
+      "target_host": "10.0.0.44",
+      "criticality": "high",
+      "description": "Collections Qdrant OnyxSoma — 12 collections RAG"
+    },
+    {
+      "data_type": "qdrant",
+      "target_host": "10.0.0.59",
+      "criticality": "high",
+      "description": "Collections Qdrant OnyxSynapse — bones recognition"
+    }
+  ]
+}
+```
+- Entries **avec** `target_host` → enregistrées uniquement lors du deploy sur cette cible
+- Entries **sans** `target_host` → enregistrées pour toutes les cibles (ex: config partagée)
+- **Pas de doublons** : le PUT scope par skill+target_host, chaque cible a ses propres entries
+
+**Au déploiement**, Forge automatiquement :
+1. Lit `backup.json` depuis la machine cible
+2. Filtre les entries pour cette cible (`target_host` match ou absent)
+3. Génère un guide de restauration markdown (procédures par support)
+4. Enregistre via `PUT /api/register-backup/{skill}` sur onyx-recovery
+5. Le guide est accessible dans le dashboard recovery et via API
+
 ---
 
 ## Architecture Modulaire OBLIGATOIRE
@@ -167,6 +309,7 @@ brain3d/
 ├── ARCHITECTURE.md         # Structure et composants
 ├── API.md                  # Documentation endpoints
 ├── TODO.md                 # Tâches en cours
+├── backup.json             # Stratégie de sauvegarde
 ├── .gitignore              # Sécurité
 │
 ├── src/                    # CODE SOURCE
@@ -185,6 +328,10 @@ brain3d/
 │       │
 │       └── {module_b}/
 │           └── ...
+│
+├── biblio/                 # Bibliographie scientifique (optionnel)
+│   ├── INDEX.md            # Index des articles
+│   └── fiches/             # Fiches de lecture par article
 │
 └── tests/                  # Tests d'intégration
     └── test_integration.py
@@ -290,13 +437,84 @@ async def send_notification(subject: str, body: str):
 |-------|-----------|-----------|----------|
 | **5. Run mode** | service, gui, oneshot | manifest.json valide | Mode invalide |
 | **6. Signaux Redis** | Events/status dans manifest | Champs optionnels | Référence invalide |
-| **8. Deploy target** | Host dans inventory | 10.0.0.13, 10.0.0.44 | Host n'existe pas |
+| **8. Deploy target** | Host(s) dans inventory | IP ou nom (OnyxSoma, etc.) | Host n'existe pas |
 | **9. Dépendances** | Imports valides | `from src.config import ...` | Import relatif |
 | **10. Dashboard** | Config optionnelle | Présent ou absent | Format invalide |
 | **11. SDK Redis** | OnyxClient importé | `from onyx_sdk import ...` | Manquant (warning) |
 | **12. Format manifest** | JSON valide | Indentation 2 espaces | JSON malformé |
 | **13. Cron tasks** | Endpoints /cron | Valides si présents | Invalides |
 | **14. Markdown docs** | ARCHITECTURE.md structuré | Headings, listes | Format invalide |
+| **19. Health cron** | daily-health-check dans cron.json | Présent et activé | Manquant (service) |
+| **20. Backup** | backup.json avec strategy | active/none valide | Manquant (service) |
+
+---
+
+## Tâches Cron (Configuration Optionnelle)
+
+Si votre skill doit effectuer des opérations automatisées (monitoring, cleanup, rapports), définissez-les dans `cron.json`.
+
+### Configuration via cron.json
+
+**Fichier**: `cron.json` (optionnel - ignoré si absent)
+
+**Trois types de commandes**:
+
+1. **HTTP Endpoint** - Appelle un endpoint de votre skill
+   ```json
+   {
+     "type": "endpoint",
+     "endpoint": "/health",
+     "method": "GET"
+   }
+   ```
+
+2. **Script Python** - Exécute un script dans votre répertoire skill
+   ```json
+   {
+     "type": "script",
+     "script": "scripts/backup.py"
+   }
+   ```
+
+3. **Commande Shell** - Exécute une commande bash
+   ```json
+   {
+     "type": "command",
+     "command": "curl http://metrics/report"
+   }
+   ```
+
+### Exemple complet
+
+```json
+{
+  "tasks": [
+    {
+      "id": "health-check",
+      "name": "Hourly Health Check",
+      "description": "Verify skill health",
+      "schedule": "0 * * * *",
+      "command": {
+        "type": "endpoint",
+        "endpoint": "/health",
+        "method": "GET"
+      },
+      "timeout_seconds": 60,
+      "enabled": true,
+      "notify_on_failure": true
+    }
+  ]
+}
+```
+
+### Validation & Déploiement
+
+- **Phase 13 (Validation)**: Valide syntaxe et structure de `cron.json`
+- **Optionnel**: Pas d'erreur si manquant; validator suggère au développeur
+- **Déploiement**: Installe les tâches cron sur la machine cible
+- **Cleanup**: Supprime les anciennes tâches avant d'installer les nouvelles
+
+Voir `cron.json.example` pour un template complet avec tous les champs.
 
 ---
 
@@ -307,6 +525,8 @@ async def send_notification(subject: str, body: str):
 | **TODO.md** | Tâches, bugs, idées | Début/fin de tâche | Phase 2 (freshness) |
 | **ARCHITECTURE.md** | Structure, modules, décisions | Ajout/modif module | Phase 2 (freshness) |
 | **API.md** | Endpoints avec exemples curl | Ajout/modif endpoint | Phase 14 (markdown) |
+| **DIAGRAM.md** | Diagramme Mermaid architecture | Ajout/modif module | Phase 1b (freshness) |
+| **backup.json** | Stratégie sauvegarde | Changement données/volumes | Phase 20 (backup) |
 | **CLAUDE.md** | CE FICHIER | JAMAIS (auto-généré) | Phase 1 (structure) |
 
 ---
@@ -317,7 +537,7 @@ async def send_notification(subject: str, body: str):
 |-------|--------|
 | **Nom** | brain3d |
 | **Type** | python |
-| **Port** | 8000 |
+| **Port** | 8888 |
 | **Brain Area** | cerebellum |
 | **Target** | 10.0.0.44 |
 
@@ -515,6 +735,57 @@ pytest -n auto
 
 ---
 
+## Garde-fous Résilience et Mémoire
+
+### Démarrage résilient (RECOMMANDÉ)
+Les dépendances externes (Redis, Vault) peuvent ne pas être prêtes au boot de la machine.
+Utiliser `wait_for_dependency()` avec backoff exponentiel dans le lifespan AVANT `onyx.start()`.
+
+```python
+async def wait_for_dependency(name: str, check, *, retries: int = 5, base_delay: float = 1.0, max_delay: float = 30.0) -> bool:
+    for attempt in range(retries):
+        try:
+            if await check():
+                return True
+        except Exception:
+            pass
+        await asyncio.sleep(min(base_delay * (2 ** attempt), max_delay))
+    return False
+```
+
+En cas d'échec : log ERROR clair, laisser systemd réessayer (RestartSteps avec backoff).
+NE PAS boucler indéfiniment en interne (masque l'état du service).
+
+### Logging structuré (OBLIGATOIRE)
+```python
+import logging
+logger = logging.getLogger("mon-skill")
+# PAS de print() pour les messages de démarrage/erreur
+```
+
+### Endpoint /ready (RECOMMANDÉ)
+```python
+@app.get("/ready")
+async def ready():
+    if not deps_ready:
+        return {"status": "not_ready"}
+    return {"status": "ready"}
+```
+
+### Limites mémoire (manifest)
+Forge applique automatiquement des limites systemd. Pour les skills gourmands :
+```json
+"heart": {
+  "resources": {
+    "memory_high": "4G",
+    "memory_max": "6G"
+  }
+}
+```
+Défauts : MemoryHigh=1536M, MemoryMax=2G.
+
+---
+
 ## Sécurité
 
 ### Credentials via Vault (OBLIGATOIRE)
@@ -590,8 +861,11 @@ Infrastructure:
 ☐ CLAUDE.md présent (ne pas modifier)
 ☐ API.md documenterait (endpoints + exemples)
 ☐ ARCHITECTURE.md à jour
+☐ DIAGRAM.md à jour (diagramme architecture Mermaid)
 ☐ TODO.md reflète l'état du code
 ☐ .gitignore contient: *.pyc, __pycache__, .env, *.key
+☐ backup.json présent (strategy: active ou none)
+☐ cron.json présent si run_mode=service (avec daily-health-check)
 
 Code:
 ☐ Tous les paramètres ont un type (Phase 16: mypy)
@@ -621,6 +895,171 @@ Git:
 
 ---
 
+## Dashboard & Portail UI
+
+Au déploiement, Forge enregistre automatiquement les pages UI du skill dans le portail Onyx
+(POST /portal/api/register sur Core). La configuration se fait dans `manifest.json > dashboard`.
+
+### Configuration dashboard dans le manifest
+
+```json
+{
+  "dashboard": {
+    "enabled": true,
+    "page": "/",
+    "icon": "hammer",
+    "color": "#00d4aa",
+    "category": "infrastructure",
+    "config_page": "/api/config",
+    "status_page": "/api/logs"
+  }
+}
+```
+
+| Champ | Description | Exemple |
+|-------|-------------|---------|
+| `enabled` | Active l'enregistrement dans le portail | `true` |
+| `page` | Chemin de la page principale du skill | `/`, `/dashboard`, `index.html` |
+| `icon` | Icône (emoji ou nom) | `hammer`, `shield`, `📝` |
+| `color` | Couleur dans le portail | `#00d4aa` |
+| `category` | Catégorie de regroupement | `infrastructure`, `medical`, `media`, `skill` |
+| `config_page` | Page de configuration (optionnel) | `/api/config` |
+| `status_page` | Page de logs/status (optionnel) | `/api/logs` |
+
+### Endpoint GET /pages (RECOMMANDÉ pour skills multi-pages)
+
+Si le skill expose plusieurs pages HTML, il **DOIT** implémenter un endpoint `GET /pages`
+qui retourne la liste de ses pages UI. Forge l'appelle au déploiement pour enregistrer
+toutes les pages dans le portail.
+
+```python
+@app.get("/pages")
+async def get_pages() -> list[dict]:
+    """Déclare les pages UI du skill pour le portail Onyx."""
+    return [
+        {"id": "main", "label": "Dashboard", "path": "/", "icon": "🏠", "order": 0},
+        {"id": "generator", "label": "Générateur", "path": "/generator", "icon": "⚡", "order": 1},
+        {"id": "editor", "label": "Éditeur", "path": "/editor", "icon": "✏️", "order": 2},
+        {"id": "config", "label": "Configuration", "path": "/config", "icon": "⚙️", "order": 3},
+    ]
+```
+
+**Champs par page** :
+| Champ | Requis | Description |
+|-------|--------|-------------|
+| `path` | oui | Chemin URL de la page (ex: `/`, `/generator`) |
+| `label` | oui | Nom affiché dans le portail |
+| `id` | non | Identifiant unique (déduit du path si absent) |
+| `icon` | non | Emoji ou nom d'icône |
+| `order` | non | Ordre d'affichage (0 = premier) |
+
+**Priorité de détection au déploiement** :
+1. `GET /pages` sur le skill en cours d'exécution (le plus fiable)
+2. `manifest.json > dashboard.pages` (fallback déclaratif)
+3. `manifest.json > dashboard.page` (single page fallback)
+
+### Fallback manifest (skills simples avec 1 seule page)
+
+Pour les skills avec une seule page, `dashboard.page` suffit :
+```json
+{
+  "dashboard": {
+    "enabled": true,
+    "page": "/",
+    "icon": "hammer",
+    "color": "#00d4aa",
+    "category": "infrastructure"
+  }
+}
+```
+
+Pour les skills avec plusieurs pages déclarées statiquement (sans endpoint /pages) :
+```json
+{
+  "dashboard": {
+    "enabled": true,
+    "pages": [
+      {"id": "main", "label": "Dashboard", "path": "/", "icon": "home", "order": 0},
+      {"id": "config", "label": "Configuration", "path": "/config", "icon": "settings", "order": 1}
+    ],
+    "icon": "hammer",
+    "color": "#00d4aa",
+    "category": "infrastructure"
+  }
+}
+```
+
+### Catégories disponibles
+
+| Catégorie | Usage |
+|-----------|-------|
+| `infrastructure` | Services système (Forge, Core, Recovery, Router) |
+| `medical` | Skills médicaux (CR Engine, DICOM, Fluoro) |
+| `media` | Contenus et médias (Article Writer, Video Studio) |
+| `content` | Gestion de contenu (Verso, WordPress) |
+| `skill` | Skills applicatifs génériques |
+
+---
+
+## Bibliographie scientifique (biblio/)
+
+Chaque skill dispose d'une bibliographie alimentée depuis Zotero (collection `forge/brain3d`)
+et enrichie par paper-reader (lecture approfondie avec extraction tableaux, formules, algorithmes).
+
+Les données sont stockées en **double** :
+- **`biblio/fiches/*.md`** — fiches markdown lisibles directement (git)
+- **Qdrant collection `forge_biblio_brain3d`** — recherche sémantique vectorielle (OnyxSoma)
+
+### Structure
+
+```
+biblio/
+    INDEX.md              # Table des articles (titre, auteurs, année)
+    fiches/
+        ABC123.md         # Fiche complète (méthodologie, algorithmes, tableaux, formules)
+        DEF456.md
+```
+
+### Collection Qdrant dédiée
+
+Chaque skill a sa propre collection Qdrant : `forge_biblio_brain3d` (ex: `forge_biblio_cr_engine`).
+Les articles sont découpés en sections vectorisées séparément :
+
+| Section | Contenu | Usage |
+|---------|---------|-------|
+| `abstract` | Résumé de l'article | Pertinence rapide |
+| `methodology` | Méthodes, protocoles, matériel | Comment c'est fait |
+| `results` | Résultats, statistiques | Ce qui a été trouvé |
+| `algorithm` | Pseudo-code, formules, algorithmes | Implémentation |
+| `table` | Tableaux extraits (markdown) | Données structurées |
+| `formula` | Formules LaTeX | Calculs, équations |
+| `synthesis` | Synthèse globale | Vue d'ensemble |
+
+### Commandes (utiliser `/forge-biblio`)
+
+```bash
+/forge-biblio sync                     # Sync nouveaux articles depuis Zotero → lecture → vectorisation
+/forge-biblio search "bone algorithm"  # Recherche sémantique dans la collection Qdrant dédiée
+/forge-biblio fiches                   # Liste les fiches disponibles
+/forge-biblio status                   # Statut (articles, fiches, vecteurs Qdrant)
+```
+
+### RÈGLE OBLIGATOIRE
+
+**AVANT d'implémenter un algorithme, une méthode de calcul ou une technique issue de la littérature** :
+1. Chercher dans la biblio : `/forge-biblio search "description de ce que tu cherches"`
+2. Si un résultat pertinent existe, lire la fiche complète dans `biblio/fiches/{clé}.md`
+3. S'appuyer sur les algorithmes, formules et tableaux extraits pour l'implémentation
+4. Citer la source dans le code (commentaire avec DOI ou titre de l'article)
+
+### Au démarrage de session
+
+1. Vérifier si `biblio/INDEX.md` existe → le lire pour connaître les articles disponibles
+2. La synchronisation Zotero se lance automatiquement en arrière-plan (nouveaux articles seulement)
+3. Utiliser `/forge-biblio search` tout au long du développement
+
+---
+
 ## Références
 
 | Doc | Usage |
@@ -628,3 +1067,6 @@ Git:
 | `/opt/onyx/forge/CLAUDE.md` | Règles Forge complètes |
 | `http://10.0.0.44:8050/skills` | Skills déployés |
 | `http://10.0.0.44:8050/vault/{key}` | Secrets |
+| `http://10.0.0.44:8083/api/backup-targets` | Types de backup et criticités |
+| `http://10.0.0.44:8083/api/backup-registry` | Backups enregistrés |
+| `http://10.0.0.44:8083/api/restore-doc/{skill}` | Guide de restauration |
