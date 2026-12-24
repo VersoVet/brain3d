@@ -1,0 +1,11 @@
+core:
+  host: 10.0.0.44
+  port: 8050
+infra:
+  host: 10.0.0.44
+  port: 8053
+redis:
+  host: 10.0.0.44
+  port: 6379
+websocket:
+  port: 8888
