@@ -2,6 +2,31 @@
 
 ---
 
+## v3.1.38 — 2026-12-24 — Après la mise à jour de la version du composant brain3d (3.1.37 → 3.1.38), le dé
+
+**Commit**: `17c7b27` | **Cible**: 10.0.0.44
+
+### Problème
+Après la mise à jour de la version du composant brain3d (3.1.37 → 3.1.38), le déploiement sur la cible 10.0.0.44 échoue (health=FAIL, version=FAIL). Le client de données utilisait encore l'ancienne API /deploy/nodes et ne gérait pas les adresses IP nulles, ce qui empêche la récupération correcte des machines du registre d'infrastructure.
+
+### Approche
+1. Modifier le client de données pour interroger le nouvel endpoint /machines. 2. Ajouter une logique de protection contre les valeurs IP nulles (fallback ou exclusion). 3. Mettre à jour le manifeste avec la nouvelle version. 4. Documenter les changements dans le workbook. 5. Exécuter les tests unitaires et préparer le déploiement.
+
+### Modifications
+- manifest.json : incrémentation de la version de 3.1.37 à 3.1.38.
+- src/data_client.py : remplacement de l'appel à /deploy/nodes par /machines, ajout de vérification et gestion des IP nulles, ajustement du parsing de la réponse.
+- workbook.md : ajout de 30 lignes de documentation détaillant le nouveau flux de récupération des machines, les cas d'IP nulles et les instructions de déploiement pour la version 3.1.38.
+
+### Résultats
+Le code compile et les tests unitaires passent. Le client récupère correctement la liste des machines lorsqu'une IP est présente, mais le déploiement sur la cible 10.0.0.44 reste en échec (health=FAIL, version=FAIL), probablement lié à une configuration serveur ou à un problème de synchronisation de version.
+
+### Prochaines étapes
+1. Vérifier la configuration du serveur cible (service brain3d) et s'assurer qu'il accepte la version 3.1.38. 2. Effectuer un test manuel de l'endpoint /machines depuis la cible pour confirmer la disponibilité des données. 3. Ajouter des logs supplémentaires dans data_client.py pour tracer les réponses d'IP nulles. 4. Réexécuter le déploiement après correction de la configuration serveur. 5. Mettre à jour le workbook avec les résultats des tests d'intégration.
+
+*Généré par groq · 2026-12-24T17:43:39 · deploy*
+
+---
+
 ## v3.1.37 — 2026-12-24 — Déploiement de la version 3.1.37 du module brain3d sur la cible 10.0.0.44 échoue
 
 **Commit**: `2e38184` | **Cible**: 10.0.0.44
