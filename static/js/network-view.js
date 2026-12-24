@@ -707,10 +707,19 @@ class NetworkView {
         // Format last heartbeat
         let freshnessText = '—';
         if (skillData.last_heartbeat) {
-            const ageSec = Math.floor(Date.now() / 1000 - skillData.last_heartbeat);
-            if (ageSec < 60) freshnessText = `${ageSec}s ago`;
-            else if (ageSec < 3600) freshnessText = `${Math.floor(ageSec / 60)}m ago`;
-            else freshnessText = `${Math.floor(ageSec / 3600)}h ago`;
+            const ts = typeof skillData.last_heartbeat === 'string'
+                ? new Date(skillData.last_heartbeat).getTime() / 1000
+                : skillData.last_heartbeat;
+            if (!isNaN(ts)) {
+                const ageSec = Math.floor(Date.now() / 1000 - ts);
+                if (ageSec < 0) freshnessText = 'just now';
+                else if (ageSec < 60) freshnessText = `${ageSec}s ago`;
+                else if (ageSec < 3600) freshnessText = `${Math.floor(ageSec / 60)}m ago`;
+                else if (ageSec < 86400) freshnessText = `${Math.floor(ageSec / 3600)}h ago`;
+                else freshnessText = `${Math.floor(ageSec / 86400)}d ago`;
+            } else {
+                freshnessText = 'unknown';
+            }
         }
 
         // Format dependencies
@@ -783,19 +792,31 @@ class NetworkView {
         };
         const color = statusColors[status] || '#666666';
 
-        // Metrics
+        // Metrics — prefer machine-level values, fall back to metrics object
         const metrics = machineData.metrics || {};
-        const cpu = metrics.cpu_percent != null ? `${metrics.cpu_percent.toFixed(1)}%` : '—';
-        const ram = metrics.ram_percent != null ? `${metrics.ram_percent.toFixed(1)}%` : '—';
-        const disk = metrics.disk_percent != null ? `${metrics.disk_percent.toFixed(1)}%` : '—';
+        const cpuVal = machineData.cpu_percent || metrics.cpu_percent;
+        const ramVal = machineData.ram_percent || metrics.ram_percent;
+        const diskVal = machineData.disk_percent || metrics.disk_percent;
+        const cpu = (cpuVal != null && cpuVal > 0) ? `${Number(cpuVal).toFixed(1)}%` : '—';
+        const ram = (ramVal != null && ramVal > 0) ? `${Number(ramVal).toFixed(1)}%` : '—';
+        const disk = (diskVal != null && diskVal > 0) ? `${Number(diskVal).toFixed(1)}%` : '—';
 
-        // Last seen
+        // Last seen — handle ISO string or epoch
         let lastSeenText = '—';
         if (machineData.last_seen) {
-            const ageSec = Math.floor(Date.now() / 1000 - machineData.last_seen);
-            if (ageSec < 60) lastSeenText = `${ageSec}s ago`;
-            else if (ageSec < 3600) lastSeenText = `${Math.floor(ageSec / 60)}m ago`;
-            else lastSeenText = `${Math.floor(ageSec / 3600)}h ago`;
+            const ts = typeof machineData.last_seen === 'string'
+                ? new Date(machineData.last_seen).getTime() / 1000
+                : machineData.last_seen;
+            if (!isNaN(ts)) {
+                const ageSec = Math.floor(Date.now() / 1000 - ts);
+                if (ageSec < 0) lastSeenText = 'just now';
+                else if (ageSec < 60) lastSeenText = `${ageSec}s ago`;
+                else if (ageSec < 3600) lastSeenText = `${Math.floor(ageSec / 60)}m ago`;
+                else if (ageSec < 86400) lastSeenText = `${Math.floor(ageSec / 3600)}h ago`;
+                else lastSeenText = `${Math.floor(ageSec / 86400)}d ago`;
+            } else {
+                lastSeenText = 'unknown';
+            }
         }
 
         // Machine type icon
@@ -805,14 +826,41 @@ class NetworkView {
         };
         const typeIcon = typeIcons[machineData.machine_type] || 'Sphere';
 
-        // Incoherences
+        // Incoherences — structured display, grouped by type
         let incoherencesHtml = '';
         if (machineData.incoherences && machineData.incoherences.length > 0) {
+            const byType = {};
+            machineData.incoherences.forEach(inc => {
+                const type = (typeof inc === 'object' && inc !== null) ? (inc.type || 'unknown') : 'unknown';
+                if (!byType[type]) byType[type] = [];
+                byType[type].push(inc);
+            });
+            const severityColors = { error: '#ff3344', warning: '#ff8800', info: '#00d4ff' };
+            let incItems = '';
+            for (const [type, items] of Object.entries(byType)) {
+                const count = items.length;
+                const severity = items[0]?.severity || 'warning';
+                const color = severityColors[severity] || '#ff8800';
+                // Show first 3, then summary
+                const shown = items.slice(0, 3);
+                shown.forEach(inc => {
+                    const msg = (typeof inc === 'object' && inc !== null)
+                        ? (inc.message || inc.skill || JSON.stringify(inc))
+                        : String(inc);
+                    const skill = (typeof inc === 'object' && inc.skill) ? `<b>${inc.skill}</b>: ` : '';
+                    incItems += `<div class="ip-inc-item" style="border-left:2px solid ${color}; padding-left:6px; margin:2px 0;">
+                        ${skill}${msg}
+                    </div>`;
+                });
+                if (count > 3) {
+                    incItems += `<div class="ip-inc-item" style="color:#888; font-style:italic;">… and ${count - 3} more ${type}</div>`;
+                }
+            }
             incoherencesHtml = `
                 <div class="ip-section">
-                    <div class="ip-section-title" style="color:#ff8800">Incoherences</div>
-                    <div class="ip-incoherences">
-                        ${machineData.incoherences.map(inc => `<div class="ip-inc-item">${inc}</div>`).join('')}
+                    <div class="ip-section-title" style="color:#ff8800">Incoherences (${machineData.incoherences.length})</div>
+                    <div class="ip-incoherences" style="max-height:150px; overflow-y:auto;">
+                        ${incItems}
                     </div>
                 </div>`;
         }

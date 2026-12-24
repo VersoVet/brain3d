@@ -7,7 +7,7 @@ and detecting inconsistencies.
 import logging
 from typing import Any
 
-from src.models import Incoherence, LocalSkill, Machine, MachineType, Skill, Status
+from src.models import Incoherence, LocalSkill, Machine, MachineType, Metrics, Skill, Status
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +225,19 @@ def merge_machines_with_coherence(
         incoherences = detect_incoherences(hostname, local_skills, expected_skills)
         is_coherent = len(incoherences) == 0
 
+        # Build Metrics from Heart data
+        raw_metrics = node.get("metrics", {})
+        node_metrics = Metrics(
+            cpu_percent=raw_metrics.get("cpu_percent", 0) or node.get("cpu_percent", 0),
+            ram_percent=raw_metrics.get("ram_percent", 0) or node.get("ram_percent", 0),
+            ram_total_mb=raw_metrics.get("ram_mb", 0),
+            ram_used_mb=int(raw_metrics.get("ram_mb", 0) * raw_metrics.get("ram_percent", 0) / 100) if raw_metrics.get("ram_mb") else 0,
+            disk_percent=raw_metrics.get("disk_percent", 0) or node.get("disk_percent", 0),
+            cpu_count=raw_metrics.get("cpu_count", 0),
+            temp_celsius=raw_metrics.get("cpu_temp"),
+            load_avg=raw_metrics.get("load_avg", [0.0, 0.0, 0.0]),
+        )
+
         machine = Machine(
             node_id=hostname,
             hostname=hostname,
@@ -238,9 +251,10 @@ def merge_machines_with_coherence(
             platform=device_info.get("os") or node.get("platform") or "unknown",
             skills_count=node.get("skills_count", 0),
             skills_installed=node.get("skills_installed", 0),
-            cpu_percent=node.get("cpu_percent", 0),
-            ram_percent=node.get("ram_percent", 0),
-            disk_percent=node.get("disk_percent", 0),
+            cpu_percent=node_metrics.cpu_percent,
+            ram_percent=node_metrics.ram_percent,
+            disk_percent=node_metrics.disk_percent,
+            metrics=node_metrics,
             device_type=device_info.get("type") or "server",
             role=device_info.get("role") or "",
             wol_enabled=device_info.get("wol_enabled", False),
