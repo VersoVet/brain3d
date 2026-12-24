@@ -22,6 +22,274 @@
                 padding-bottom: env(safe-area-inset-bottom);
             }
         }
+
+        /* ── Info Panel (right side, replaces machine-panel) ── */
+        #info-panel {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 300px;
+            height: 100vh;
+            background: rgba(10,12,22,0.95);
+            border-left: 1px solid #1e2030;
+            backdrop-filter: blur(12px);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            z-index: 20;
+        }
+        #info-panel.hidden { display: none; }
+
+        .ip-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 14px 16px 12px;
+            border-bottom: 1px solid #1e2030;
+            flex-shrink: 0;
+        }
+        .ip-title-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            overflow: hidden;
+            flex: 1;
+        }
+        .ip-title {
+            font-size: 15px;
+            font-weight: 600;
+            color: #fff;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .ip-badge {
+            font-size: 9px;
+            font-weight: 700;
+            color: #000;
+            padding: 2px 7px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            flex-shrink: 0;
+        }
+        .ip-close {
+            background: none;
+            border: none;
+            color: #555;
+            font-size: 22px;
+            cursor: pointer;
+            line-height: 1;
+            flex-shrink: 0;
+            padding: 0 4px;
+            transition: color 0.15s;
+        }
+        .ip-close:hover { color: #fff; }
+
+        .ip-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 12px 16px;
+        }
+        .ip-body::-webkit-scrollbar { width: 4px; }
+        .ip-body::-webkit-scrollbar-track { background: transparent; }
+        .ip-body::-webkit-scrollbar-thumb { background: #222; border-radius: 2px; }
+
+        .ip-desc {
+            font-size: 12px;
+            color: #aab;
+            line-height: 1.5;
+            margin-bottom: 12px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #1a1a2a;
+        }
+
+        .ip-grid {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: 6px 12px;
+            margin-bottom: 14px;
+        }
+        .ip-label {
+            font-size: 11px;
+            color: #556;
+            white-space: nowrap;
+        }
+        .ip-value {
+            font-size: 12px;
+            color: #ccd;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .ip-section {
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #1a1a2a;
+        }
+        .ip-section-title {
+            font-size: 10px;
+            font-weight: 600;
+            color: #556;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-bottom: 8px;
+        }
+
+        .ip-deps {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+        .ip-dep-tag {
+            font-size: 10px;
+            background: rgba(68, 136, 255, 0.15);
+            color: #88aadd;
+            padding: 2px 8px;
+            border-radius: 3px;
+            border: 1px solid rgba(68, 136, 255, 0.2);
+        }
+
+        .ip-metrics {
+            display: flex;
+            gap: 16px;
+        }
+        .ip-metric {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .ip-metric-label {
+            font-size: 9px;
+            color: #556;
+            text-transform: uppercase;
+        }
+        .ip-metric-value {
+            font-size: 16px;
+            font-weight: 300;
+            color: #ccd;
+            margin-top: 2px;
+        }
+
+        .ip-skills-list {
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .ip-skills-list::-webkit-scrollbar { width: 3px; }
+        .ip-skills-list::-webkit-scrollbar-thumb { background: #222; border-radius: 2px; }
+
+        .ip-skill-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 0;
+            font-size: 11px;
+        }
+        .ip-skill-name {
+            flex: 1;
+            color: #bbc;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .ip-skill-status {
+            font-size: 9px;
+            font-weight: 600;
+            text-transform: uppercase;
+            flex-shrink: 0;
+        }
+
+        .ip-incoherences {
+            font-size: 11px;
+        }
+        .ip-inc-item {
+            color: #ff8800;
+            padding: 2px 0;
+        }
+
+        /* ── Legend (bottom-left) ── */
+        #legend-panel {
+            position: absolute;
+            bottom: 60px;
+            left: 16px;
+            background: rgba(12,12,20,0.85);
+            border: 1px solid #1e1e2e;
+            border-radius: 8px;
+            padding: 10px 14px;
+            backdrop-filter: blur(8px);
+            font-size: 10px;
+            color: #888;
+            z-index: 15;
+            pointer-events: auto;
+        }
+        #legend-panel .legend-title {
+            font-size: 9px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            color: #556;
+            margin-bottom: 6px;
+        }
+        #legend-panel .legend-section {
+            margin-bottom: 6px;
+        }
+        #legend-panel .legend-section:last-child {
+            margin-bottom: 0;
+        }
+        #legend-panel .legend-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 1px 0;
+        }
+        .legend-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            display: inline-block;
+        }
+        .legend-dot.pulsing {
+            animation: legendPulse 2s ease-in-out infinite;
+        }
+        @keyframes legendPulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.3); opacity: 0.7; }
+        }
+        .legend-shape {
+            width: 10px;
+            height: 10px;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            color: #888;
+        }
+        .legend-divider {
+            border-top: 1px solid #1e1e2e;
+            margin: 4px 0;
+        }
+
+        /* ── Responsive overrides ── */
+        @media (max-width: 600px) {
+            #info-panel {
+                width: 100%;
+                height: 55vh;
+                top: auto;
+                bottom: 0;
+                right: 0;
+                border-left: none;
+                border-top: 1px solid #1e2030;
+                border-radius: 12px 12px 0 0;
+            }
+            #legend-panel {
+                bottom: 55px;
+                padding: 8px 10px;
+                font-size: 9px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -41,9 +309,9 @@
 
         <!-- Controls -->
         <div id="controls">
-            <button id="btn-reset-view" title="Reset View">⟲</button>
-            <button id="btn-toggle-rotate" title="Auto Rotate">↻</button>
-            <button id="btn-refresh" title="Refresh">🔄</button>
+            <button id="btn-reset-view" title="Reset View">&#x27F2;</button>
+            <button id="btn-toggle-rotate" title="Auto Rotate">&#x21BB;</button>
+            <button id="btn-refresh" title="Refresh">&#x1F504;</button>
         </div>
 
         <!-- Stats Panel -->
@@ -70,23 +338,23 @@
             </div>
         </div>
 
-        <!-- Machine Panel (right side) -->
+        <!-- Machine Panel (legacy, kept for backward compat) -->
         <div id="machine-panel" class="hidden">
             <div id="mp-header">
                 <div id="mp-title">
-                    <span id="mp-icon">🖥</span>
-                    <span id="mp-hostname">—</span>
+                    <span id="mp-icon">&#x1F5A5;</span>
+                    <span id="mp-hostname">&mdash;</span>
                 </div>
-                <button id="mp-close">×</button>
+                <button id="mp-close">&times;</button>
             </div>
             <div id="mp-meta">
                 <div class="mp-row">
                     <span class="mp-label">IP</span>
-                    <span id="mp-ip">—</span>
+                    <span id="mp-ip">&mdash;</span>
                 </div>
                 <div class="mp-row">
                     <span class="mp-label">Statut</span>
-                    <span id="mp-status"><span id="mp-status-dot">●</span> <span id="mp-status-text">—</span></span>
+                    <span id="mp-status"><span id="mp-status-dot">&#9679;</span> <span id="mp-status-text">&mdash;</span></span>
                 </div>
             </div>
             <div id="mp-skills-section">
@@ -96,19 +364,43 @@
                 <div id="mp-skills-list"></div>
             </div>
         </div>
+
+        <!-- Info Panel (new unified panel for skill/machine click) -->
+        <div id="info-panel" class="hidden"></div>
+
+        <!-- Legend -->
+        <div id="legend-panel">
+            <div class="legend-title">Status</div>
+            <div class="legend-section">
+                <div class="legend-row"><span class="legend-dot" style="background:#00ff88"></span> UP</div>
+                <div class="legend-row"><span class="legend-dot pulsing" style="background:#00d4ff"></span> WORKING</div>
+                <div class="legend-row"><span class="legend-dot" style="background:#ff3344"></span> DOWN</div>
+                <div class="legend-row"><span class="legend-dot" style="background:#ff8800"></span> ERROR</div>
+                <div class="legend-row"><span class="legend-dot" style="background:#ffdd00"></span> STARTING</div>
+                <div class="legend-row"><span class="legend-dot" style="background:#666666"></span> UNKNOWN</div>
+            </div>
+            <div class="legend-divider"></div>
+            <div class="legend-title">Machines</div>
+            <div class="legend-section">
+                <div class="legend-row"><span class="legend-shape">&#x2B22;</span> Core (icosahedron)</div>
+                <div class="legend-row"><span class="legend-shape">&#x25CB;</span> Forge (torus)</div>
+                <div class="legend-row"><span class="legend-shape">&#x25A1;</span> Heart (cube)</div>
+                <div class="legend-row"><span class="legend-shape">&#x25CF;</span> Network (sphere)</div>
+            </div>
+        </div>
     </div>
 
     <!-- Three.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 
-    <!-- App modules (v5.0 - Single network view) -->
-    <script src="/static/js/config.js?v=5.0"></script>
-    <script src="/static/js/websocket.js?v=5.0"></script>
-    <script src="/static/js/scene.js?v=5.0"></script>
-    <script src="/static/js/animations.js?v=5.0"></script>
-    <script src="/static/js/network-view.js?v=5.0"></script>
-    <script src="/static/js/ui.js?v=5.0"></script>
-    <script src="/static/js/app.js?v=5.0"></script>
+    <!-- App modules (v6.0 - Skill satellites) -->
+    <script src="/static/js/config.js?v=6.0"></script>
+    <script src="/static/js/websocket.js?v=6.0"></script>
+    <script src="/static/js/scene.js?v=6.0"></script>
+    <script src="/static/js/animations.js?v=6.0"></script>
+    <script src="/static/js/network-view.js?v=6.0"></script>
+    <script src="/static/js/ui.js?v=6.0"></script>
+    <script src="/static/js/app.js?v=6.0"></script>
 </body>
 </html>

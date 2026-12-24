@@ -1,18 +1,92 @@
 /**
- * NetworkView - Réseau en cercle fixe avec Core au centre.
+ * NetworkView - Network visualization with skill satellites.
  *
- * Layout: Core (0,0,0) au centre, machines en cercle autour.
- * Clic sur machine → panel latéral avec skills déployés.
+ * Layout: Core (0,0,0) at center, machines distributed in 3D space,
+ * skill satellites orbiting around each machine.
  */
 
 class NetworkView {
     constructor(scene3d) {
         this.scene3d = scene3d;
-        this.meshes = new Map(); // nodeId → Mesh
-        this.labels = new Map(); // nodeId → Sprite
-        this.lines = new Map();  // nodeId → Line
+        this.meshes = new Map();          // nodeId -> Mesh (machines)
+        this.labels = new Map();          // nodeId -> Sprite
+        this.lines = new Map();           // nodeId -> Line (machine-to-core)
+        this.skillMeshes = new Map();     // "nodeId:skillName" -> Mesh
+        this.skillLines = new Map();      // "nodeId:skillName" -> Line
+        this.workingPulses = [];          // meshes with WORKING status for animation
         this.selectedId = null;
         this.currentMachines = [];
+        this.currentSkills = [];
+        this._animFrameId = null;
+
+        // Shared materials by status (created once, reused)
+        this._skillMaterials = {};
+        this._skillLineMaterials = {};
+        this._initSharedMaterials();
+    }
+
+    /**
+     * Create shared materials for each skill status color.
+     * Reused across all satellites for performance.
+     */
+    _initSharedMaterials() {
+        const statusColors = {
+            UP:       0x00ff88,
+            WORKING:  0x00d4ff,
+            DOWN:     0xff3344,
+            ERROR:    0xff8800,
+            STARTING: 0xffdd00,
+            STOPPING: 0xffdd00,
+            UNKNOWN:  0x666666,
+        };
+
+        // Shared sphere geometry for all skill satellites
+        this._skillGeometry = new THREE.SphereGeometry(0.3, 8, 8);
+
+        for (const [status, color] of Object.entries(statusColors)) {
+            this._skillMaterials[status] = new THREE.MeshPhongMaterial({
+                color: color,
+                emissive: color,
+                emissiveIntensity: 0.4,
+            });
+            this._skillLineMaterials[status] = new THREE.LineBasicMaterial({
+                color: color,
+                opacity: 0.15,
+                transparent: true,
+            });
+        }
+    }
+
+    /**
+     * Get the skill status color hex value.
+     */
+    _getSkillStatusColor(status) {
+        const colors = {
+            UP:       0x00ff88,
+            WORKING:  0x00d4ff,
+            DOWN:     0xff3344,
+            ERROR:    0xff8800,
+            STARTING: 0xffdd00,
+            STOPPING: 0xffdd00,
+            UNKNOWN:  0x666666,
+        };
+        return colors[status] || 0x666666;
+    }
+
+    /**
+     * Get CSS color string for skill status.
+     */
+    _getSkillStatusCSSColor(status) {
+        const colors = {
+            UP:       '#00ff88',
+            WORKING:  '#00d4ff',
+            DOWN:     '#ff3344',
+            ERROR:    '#ff8800',
+            STARTING: '#ffdd00',
+            STOPPING: '#ffdd00',
+            UNKNOWN:  '#666666',
+        };
+        return colors[status] || '#666666';
     }
 
     /**
@@ -24,17 +98,21 @@ class NetworkView {
     init(state) {
         this.dispose();
         this.currentMachines = state.machines || [];
-        this._buildLayout(this.currentMachines);
+        this.currentSkills = state.skills || [];
+        this._buildLayout(this.currentMachines, this.currentSkills);
+        this._startWorkingPulse();
     }
 
     /**
      * Dispose all Three.js objects.
      */
     dispose() {
+        this._stopWorkingPulse();
+
         this.meshes.forEach((mesh) => {
             this.scene3d.machinesGroup.remove(mesh);
             if (mesh.geometry) mesh.geometry.dispose();
-            if (mesh.material) mesh.material.dispose();
+            if (mesh.material && !mesh.material._shared) mesh.material.dispose();
         });
         this.labels.forEach((sprite) => {
             this.scene3d.machinesGroup.remove(sprite);
@@ -44,23 +122,41 @@ class NetworkView {
         this.lines.forEach((line) => {
             this.scene3d.connectionsGroup.remove(line);
             if (line.geometry) line.geometry.dispose();
-            if (line.material) line.material.dispose();
+            if (line.material && !line.material._shared) line.material.dispose();
         });
+        this.skillMeshes.forEach((mesh) => {
+            this.scene3d.machinesGroup.remove(mesh);
+            // geometry and material are shared, don't dispose
+        });
+        this.skillLines.forEach((line) => {
+            this.scene3d.connectionsGroup.remove(line);
+            if (line.geometry) line.geometry.dispose();
+            // material is shared, don't dispose
+        });
+
         this.meshes.clear();
         this.labels.clear();
         this.lines.clear();
+        this.skillMeshes.clear();
+        this.skillLines.clear();
+        this.workingPulses = [];
         this.selectedId = null;
     }
 
     /**
-     * Build circle layout: Core at center, others around.
+     * Build 3D layout: Core at center, machines in 3D space, skills as satellites.
      *
      * Args:
      *     machines: Array of Machine objects
+     *     skills: Array of Skill objects (global registry)
      */
-    _buildLayout(machines) {
+    _buildLayout(machines, skills) {
         const core = machines.find((m) => m.machine_type === 'core');
         const others = machines.filter((m) => m.machine_type !== 'core');
+
+        // Build skill lookup from global skills array
+        const skillLookup = new Map();
+        (skills || []).forEach((s) => skillLookup.set(s.name, s));
 
         // Core at center
         if (core) {
@@ -73,23 +169,31 @@ class NetworkView {
             label.position.set(0, 8, 0);
             this.scene3d.machinesGroup.add(label);
             this.labels.set(core.node_id, label);
+
+            // Create satellites for core
+            this._createSkillSatellites(core, new THREE.Vector3(0, 0, 0), 5, skillLookup);
         }
 
-        // Radius based on count
-        const count = others.length;
-        const radius = count <= 6 ? 28 : count <= 12 ? 35 : 45;
+        // Sort others: Heart machines with skills first, then network devices
+        const sorted = this._sortMachines(others);
 
-        others.forEach((machine, i) => {
+        // Position machines in 3D
+        const count = sorted.length;
+        const baseRadius = count <= 6 ? 28 : count <= 12 ? 35 : 45;
+
+        sorted.forEach((machine, i) => {
             const angle = (i / count) * Math.PI * 2;
-            const x = Math.cos(angle) * radius;
-            const z = Math.sin(angle) * radius;
+            const x = Math.cos(angle) * baseRadius;
+            const z = Math.sin(angle) * baseRadius;
+            const y = this._computeYPosition(machine);
 
             const mesh = this._createMachineMesh(machine);
-            mesh.position.set(x, 0, z);
+            mesh.position.set(x, y, z);
             this.scene3d.machinesGroup.add(mesh);
             this.meshes.set(machine.node_id, mesh);
 
-            const labelY = (machine.local_skills || []).length > 0 ? 5 : 4;
+            const skillCount = (machine.local_skills || []).length;
+            const labelY = y + (skillCount > 0 ? 5 : 4);
             const label = this._createLabel(machine.hostname);
             label.position.set(x, labelY, z);
             this.scene3d.machinesGroup.add(label);
@@ -99,22 +203,196 @@ class NetworkView {
             if (core) {
                 const line = this._createLine(
                     new THREE.Vector3(0, 0, 0),
-                    new THREE.Vector3(x, 0, z)
+                    new THREE.Vector3(x, y, z)
                 );
                 this.scene3d.connectionsGroup.add(line);
                 this.lines.set(machine.node_id, line);
+            }
+
+            // Create satellites for this machine
+            const machineSize = skillCount > 0 ? 2.5 : 1.8;
+            this._createSkillSatellites(machine, new THREE.Vector3(x, y, z), machineSize, skillLookup);
+        });
+    }
+
+    /**
+     * Sort machines for layout: Heart with many skills first, network last.
+     */
+    _sortMachines(machines) {
+        return [...machines].sort((a, b) => {
+            const aSkills = (a.local_skills || []).length;
+            const bSkills = (b.local_skills || []).length;
+            const aHeart = a.has_heart || a.machine_type === 'heart';
+            const bHeart = b.has_heart || b.machine_type === 'heart';
+
+            // Heart machines first
+            if (aHeart && !bHeart) return -1;
+            if (!aHeart && bHeart) return 1;
+            // Then by skill count descending
+            return bSkills - aSkills;
+        });
+    }
+
+    /**
+     * Compute Y position for machine based on type and skill count.
+     * Heart machines with many skills go above, few below, network at y~0.
+     */
+    _computeYPosition(machine) {
+        const skills = (machine.local_skills || []).length;
+        const hasHeart = machine.has_heart || machine.machine_type === 'heart';
+
+        if (!hasHeart) {
+            // Network devices: scattered near y=0
+            return (Math.random() - 0.5) * 4;
+        }
+
+        if (skills >= 10) return 8 + (skills - 10) * 0.3;
+        if (skills >= 5)  return 3 + (skills - 5) * 1.0;
+        if (skills >= 1)  return -2 - (5 - skills) * 1.0;
+        return -6;
+    }
+
+    /**
+     * Create skill satellite spheres orbiting around a machine.
+     *
+     * Args:
+     *     machine: Machine object with local_skills
+     *     machinePos: THREE.Vector3 position of the machine
+     *     machineSize: radius of the machine mesh
+     *     skillLookup: Map<skillName, globalSkillObject>
+     */
+    _createSkillSatellites(machine, machinePos, machineSize, skillLookup) {
+        const localSkills = machine.local_skills || [];
+        if (localSkills.length === 0) return;
+
+        const numSkills = localSkills.length;
+        const orbitRadius = machineSize + 2.0 + Math.min(numSkills * 0.15, 3.0);
+
+        localSkills.forEach((skill, skillIndex) => {
+            const angle = (skillIndex / numSkills) * Math.PI * 2;
+            // Distribute in 3D: alternate y offset for dense clusters
+            const yOffset = (skillIndex % 3 - 1) * 0.6;
+            const sx = machinePos.x + Math.cos(angle) * orbitRadius;
+            const sy = machinePos.y + yOffset;
+            const sz = machinePos.z + Math.sin(angle) * orbitRadius;
+
+            const status = this._normalizeSkillStatus(skill);
+            const material = this._skillMaterials[status] || this._skillMaterials.UNKNOWN;
+
+            const mesh = new THREE.Mesh(this._skillGeometry, material);
+            mesh.position.set(sx, sy, sz);
+
+            // Merge local skill data with global skill data
+            const globalData = skillLookup.get(skill.name) || {};
+            mesh.userData = {
+                nodeId: `skill:${skill.name}`,
+                nodeType: 'skill',
+                skillName: skill.name,
+                hostNodeId: machine.node_id,
+                hostHostname: machine.hostname,
+                hostIp: machine.ip,
+                status: status,
+                rawStatus: skill.status,
+                version: skill.version || globalData.version || '—',
+                port: skill.port || globalData.port || '—',
+                brain_area: globalData.brain_area || skill.brain_area || '—',
+                description: globalData.description || skill.description || '',
+                dependencies: globalData.dependencies || skill.dependencies || [],
+                deploy_target: globalData.deploy_target || skill.deploy_target || '—',
+                last_heartbeat: skill.last_heartbeat || globalData.last_heartbeat || null,
+                manifest: globalData.manifest || skill.manifest || null,
+            };
+
+            this.scene3d.machinesGroup.add(mesh);
+            const key = `${machine.node_id}:${skill.name}`;
+            this.skillMeshes.set(key, mesh);
+
+            // Connection line from satellite to machine
+            const lineMaterial = this._skillLineMaterials[status] || this._skillLineMaterials.UNKNOWN;
+            const lineGeom = new THREE.BufferGeometry().setFromPoints([
+                machinePos.clone(),
+                new THREE.Vector3(sx, sy, sz),
+            ]);
+            const line = new THREE.Line(lineGeom, lineMaterial);
+            this.scene3d.connectionsGroup.add(line);
+            this.skillLines.set(key, line);
+
+            // Track WORKING meshes for pulse animation
+            if (status === 'WORKING') {
+                this.workingPulses.push(mesh);
             }
         });
     }
 
     /**
+     * Normalize a skill status, checking heartbeat freshness.
+     */
+    _normalizeSkillStatus(skill) {
+        if (!skill.status) return 'UNKNOWN';
+
+        const s = String(skill.status).toLowerCase();
+        const map = {
+            running: 'UP', loaded: 'UP', up: 'UP', healthy: 'UP', ok: 'UP',
+            stopped: 'DOWN', down: 'DOWN',
+            working: 'WORKING', busy: 'WORKING',
+            error: 'ERROR',
+            starting: 'STARTING', stopping: 'STOPPING',
+            unknown: 'UNKNOWN',
+        };
+        let status = map[s] || s.toUpperCase();
+
+        // If status says UP but heartbeat is stale (>90s), mark as UNKNOWN
+        if (status === 'UP' && skill.last_heartbeat) {
+            const age = (Date.now() / 1000) - skill.last_heartbeat;
+            if (age > 90) {
+                status = 'UNKNOWN';
+            }
+        }
+
+        // Map any unmapped status to a known bucket
+        if (!['UP', 'WORKING', 'DOWN', 'ERROR', 'STARTING', 'STOPPING', 'UNKNOWN'].includes(status)) {
+            status = 'UNKNOWN';
+        }
+
+        return status;
+    }
+
+    /**
+     * Start the gentle pulse animation for WORKING skills.
+     * Scale oscillates between 1.0 and 1.1.
+     */
+    _startWorkingPulse() {
+        this._stopWorkingPulse();
+        const startTime = Date.now();
+
+        const animate = () => {
+            const elapsed = (Date.now() - startTime) / 1000;
+            const scale = 1.0 + Math.sin(elapsed * 2.0) * 0.1;
+
+            for (const mesh of this.workingPulses) {
+                mesh.scale.setScalar(scale);
+            }
+
+            this._animFrameId = requestAnimationFrame(animate);
+        };
+
+        if (this.workingPulses.length > 0) {
+            animate();
+        }
+    }
+
+    /**
+     * Stop the WORKING pulse animation loop.
+     */
+    _stopWorkingPulse() {
+        if (this._animFrameId) {
+            cancelAnimationFrame(this._animFrameId);
+            this._animFrameId = null;
+        }
+    }
+
+    /**
      * Create Core mesh (IcosahedronGeometry, cyan).
-     *
-     * Args:
-     *     machine: Machine object
-     *
-     * Returns:
-     *     THREE.Mesh
      */
     _createCoreMesh(machine) {
         const geometry = new THREE.IcosahedronGeometry(5, 0);
@@ -126,29 +404,43 @@ class NetworkView {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.userData = {
             nodeId: machine.node_id,
+            nodeType: 'machine',
             hostname: machine.hostname,
             ip: machine.ip,
             machine_type: machine.machine_type,
+            platform: machine.platform || '—',
             local_skills: machine.local_skills || [],
             status: machine.status,
+            heart_status: machine.heart_status || machine.status,
+            heart_version: machine.heart_version || '—',
+            metrics: machine.metrics || {},
+            last_seen: machine.last_seen || null,
+            incoherences: machine.incoherences || [],
             isCore: true,
         };
         return mesh;
     }
 
     /**
-     * Create machine mesh (Sphere, colored by skill status).
-     *
-     * Args:
-     *     machine: Machine object
-     *
-     * Returns:
-     *     THREE.Mesh
+     * Create machine mesh with correct geometry per type.
+     * Core=icosahedron, Forge=torus, Heart=cube, Network=sphere.
      */
     _createMachineMesh(machine) {
         const hasSkills = (machine.local_skills || []).length > 0;
-        const size = hasSkills ? 2.5 : 1.8;
-        const geometry = new THREE.SphereGeometry(size, 16, 16);
+        const hasHeart = machine.has_heart || machine.machine_type === 'heart';
+        const isForge = machine.machine_type === 'forge';
+
+        let geometry;
+        if (isForge) {
+            geometry = new THREE.TorusGeometry(2, 0.6, 12, 24);
+        } else if (hasHeart) {
+            const size = hasSkills ? 2.5 : 2.0;
+            geometry = new THREE.BoxGeometry(size, size, size);
+        } else {
+            const size = hasSkills ? 2.0 : 1.5;
+            geometry = new THREE.SphereGeometry(size, 16, 16);
+        }
+
         const color = this._getMachineColor(machine);
         const opacity = hasSkills ? 1.0 : 0.6;
 
@@ -162,11 +454,18 @@ class NetworkView {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.userData = {
             nodeId: machine.node_id,
+            nodeType: 'machine',
             hostname: machine.hostname,
             ip: machine.ip,
             machine_type: machine.machine_type,
+            platform: machine.platform || '—',
             local_skills: machine.local_skills || [],
             status: machine.status,
+            heart_status: machine.heart_status || machine.status,
+            heart_version: machine.heart_version || '—',
+            metrics: machine.metrics || {},
+            last_seen: machine.last_seen || null,
+            incoherences: machine.incoherences || [],
             isCore: false,
         };
         return mesh;
@@ -174,13 +473,6 @@ class NetworkView {
 
     /**
      * Create connection line between two points.
-     *
-     * Args:
-     *     from: THREE.Vector3
-     *     to: THREE.Vector3
-     *
-     * Returns:
-     *     THREE.Line
      */
     _createLine(from, to) {
         const geometry = new THREE.BufferGeometry().setFromPoints([from, to]);
@@ -193,13 +485,7 @@ class NetworkView {
     }
 
     /**
-     * Create a text label sprite (canvas texture billboard).
-     *
-     * Args:
-     *     text: Label text
-     *
-     * Returns:
-     *     THREE.Sprite
+     * Create a text label sprite.
      */
     _createLabel(text) {
         const canvas = document.createElement('canvas');
@@ -212,7 +498,6 @@ class NetworkView {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
-        // Subtle shadow
         ctx.shadowColor = 'rgba(0,0,0,0.9)';
         ctx.shadowBlur = 6;
         ctx.fillStyle = 'rgba(220, 235, 255, 0.92)';
@@ -227,40 +512,35 @@ class NetworkView {
     }
 
     /**
-     * Get hex color for machine based on its local skill statuses.
-     *
-     * Args:
-     *     machine: Machine object
-     *
-     * Returns:
-     *     Hex color number
+     * Get hex color for machine based on its status and type.
      */
     _getMachineColor(machine) {
+        const type = machine.machine_type;
+        if (type === 'network') return 0x4488ff;
+        if (type === 'forge')   return 0xaa44ff;
+        if (type === 'proxy_target') return 0x88aaff;
+
         const skills = machine.local_skills || [];
         if (skills.length === 0) return 0x333344;
 
-        const statuses = skills.map((s) => this._normalizeStatus(s.status));
+        // Machine color based on aggregated skill health
+        const statuses = skills.map((s) => this._normalizeSkillStatus(s));
         if (statuses.includes('ERROR'))   return 0xff8800;
-        if (statuses.includes('WORKING')) return 0xff00ff;
+        if (statuses.includes('DOWN'))    return 0xff3344;
+        if (statuses.includes('WORKING')) return 0x00d4ff;
         if (statuses.includes('UP'))      return 0x00ff88;
         return 0x334455;
     }
 
     /**
-     * Normalize Heart/Core status to canonical form.
-     *
-     * Args:
-     *     status: Status string (running, stopped, error, UP, DOWN, etc.)
-     *
-     * Returns:
-     *     Normalized status string (UP, DOWN, ERROR, WORKING)
+     * Normalize Heart/Core status to canonical form (for machines).
      */
     _normalizeStatus(status) {
         if (!status) return 'DOWN';
         const s = String(status).toLowerCase();
         const map = {
             running: 'UP', loaded: 'UP', up: 'UP', healthy: 'UP', ok: 'UP',
-            stopped: 'DOWN', down: 'DOWN', unknown: 'DOWN',
+            stopped: 'DOWN', down: 'DOWN', unknown: 'UNKNOWN',
             working: 'WORKING', busy: 'WORKING',
             error: 'ERROR',
         };
@@ -268,62 +548,67 @@ class NetworkView {
     }
 
     /**
-     * Get hex color for a canonical status string.
-     *
-     * Args:
-     *     status: Canonical status string
-     *
-     * Returns:
-     *     Hex color number
-     */
-    _statusToColor(status) {
-        const colors = {
-            UP: 0x00ff88,
-            WORKING: 0xff00ff,
-            DOWN: 0x555555,
-            ERROR: 0xff8800,
-        };
-        return colors[status] || 0x666666;
-    }
-
-    /**
      * Handle status update from WebSocket.
-     *
-     * Args:
-     *     data: {target, id, status} — target is 'skill' or 'machine'
      */
     handleStatusUpdate(data) {
         if (data.target === 'skill') {
-            // Find which machine hosts this skill and update its color
             this.currentMachines.forEach((machine) => {
                 const skill = (machine.local_skills || []).find(
                     (s) => s.name === data.id
                 );
                 if (skill) {
                     skill.status = data.status;
-                    const mesh = this.meshes.get(machine.node_id);
-                    if (mesh) {
+                    // Update machine mesh color
+                    const machineMesh = this.meshes.get(machine.node_id);
+                    if (machineMesh) {
                         const color = this._getMachineColor(machine);
-                        mesh.material.color.setHex(color);
-                        mesh.material.emissive.setHex(color);
+                        machineMesh.material.color.setHex(color);
+                        machineMesh.material.emissive.setHex(color);
+                    }
+                    // Update satellite color
+                    const key = `${machine.node_id}:${data.id}`;
+                    const skillMesh = this.skillMeshes.get(key);
+                    if (skillMesh) {
+                        const newStatus = this._normalizeSkillStatus(skill);
+                        const mat = this._skillMaterials[newStatus] || this._skillMaterials.UNKNOWN;
+                        skillMesh.material = mat;
+                        skillMesh.userData.status = newStatus;
+
+                        // Update working pulses list
+                        const idx = this.workingPulses.indexOf(skillMesh);
+                        if (newStatus === 'WORKING' && idx === -1) {
+                            this.workingPulses.push(skillMesh);
+                            if (this.workingPulses.length === 1) this._startWorkingPulse();
+                        } else if (newStatus !== 'WORKING' && idx !== -1) {
+                            this.workingPulses.splice(idx, 1);
+                            skillMesh.scale.setScalar(1.0);
+                        }
+
+                        // Update connection line material
+                        const skillLine = this.skillLines.get(key);
+                        if (skillLine) {
+                            skillLine.material = this._skillLineMaterials[newStatus] || this._skillLineMaterials.UNKNOWN;
+                        }
                     }
                 }
             });
         } else if (data.target === 'machine') {
             const mesh = this.meshes.get(data.id);
             if (mesh) {
-                const color = this._statusToColor(data.status);
-                mesh.material.color.setHex(color);
-                mesh.material.emissive.setHex(color);
+                mesh.userData.status = data.status;
+                const machine = this.currentMachines.find(m => m.node_id === data.id);
+                if (machine) {
+                    machine.status = data.status;
+                    const color = this._getMachineColor(machine);
+                    mesh.material.color.setHex(color);
+                    mesh.material.emissive.setHex(color);
+                }
             }
         }
     }
 
     /**
      * Handle Redis event from WebSocket.
-     *
-     * Args:
-     *     data: {event_type, node, data}
      */
     handleRedisEvent(data) {
         if (data.event_type === 'heartbeat') {
@@ -333,9 +618,6 @@ class NetworkView {
 
     /**
      * Animate a node with scale pulse (heartbeat effect).
-     *
-     * Args:
-     *     nodeId: Machine node ID
      */
     _pulseNode(nodeId) {
         const mesh = this.meshes.get(nodeId);
@@ -362,28 +644,256 @@ class NetworkView {
     }
 
     /**
-     * Handle canvas click — show skills panel.
-     *
-     * Args:
-     *     event: MouseEvent or {clientX, clientY}
+     * Handle canvas click — detect machine or skill satellite, show panel.
      */
     onClick(event) {
-        const obj = this.scene3d.getIntersectedObject(event);
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
 
-        if (obj && obj.userData && obj.userData.nodeId) {
-            this.setSelected(obj.userData.nodeId);
-            ui?.showMachineSkills(obj.userData);
-        } else {
-            this.clearSelected();
-            ui?.hidePanel();
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, this.scene3d.camera);
+
+        const intersects = raycaster.intersectObjects(
+            this.scene3d.machinesGroup.children, false
+        );
+
+        if (intersects.length > 0) {
+            const obj = intersects[0].object;
+
+            if (obj.userData && obj.userData.nodeType === 'skill') {
+                this._showSkillPanel(obj.userData);
+                return;
+            }
+
+            if (obj.userData && obj.userData.nodeType === 'machine') {
+                this.setSelected(obj.userData.nodeId);
+                this._showMachinePanel(obj.userData);
+                return;
+            }
+
+            // Fallback: walk up to find userData with nodeId
+            let parent = obj;
+            while (parent && !parent.userData?.nodeId) {
+                parent = parent.parent;
+            }
+            if (parent && parent.userData) {
+                if (parent.userData.nodeType === 'skill') {
+                    this._showSkillPanel(parent.userData);
+                } else {
+                    this.setSelected(parent.userData.nodeId);
+                    this._showMachinePanel(parent.userData);
+                }
+                return;
+            }
         }
+
+        // Clicked empty space
+        this.clearSelected();
+        this._hidePanel();
+    }
+
+    /**
+     * Show the skill info panel (HTML overlay).
+     */
+    _showSkillPanel(skillData) {
+        const panel = document.getElementById('info-panel');
+        if (!panel) return;
+
+        const status = skillData.status || 'UNKNOWN';
+        const color = this._getSkillStatusCSSColor(status);
+
+        // Format last heartbeat
+        let freshnessText = '—';
+        if (skillData.last_heartbeat) {
+            const ageSec = Math.floor(Date.now() / 1000 - skillData.last_heartbeat);
+            if (ageSec < 60) freshnessText = `${ageSec}s ago`;
+            else if (ageSec < 3600) freshnessText = `${Math.floor(ageSec / 60)}m ago`;
+            else freshnessText = `${Math.floor(ageSec / 3600)}h ago`;
+        }
+
+        // Format dependencies
+        let depsHtml = '<span style="color:#555">none</span>';
+        const deps = skillData.dependencies;
+        if (deps && Array.isArray(deps) && deps.length > 0) {
+            depsHtml = deps.map(d => {
+                const name = typeof d === 'string' ? d : (d.skill || d.name || JSON.stringify(d));
+                return `<span class="ip-dep-tag">${name}</span>`;
+            }).join(' ');
+        }
+
+        // Description
+        const desc = skillData.description || skillData.manifest?.description || '';
+        const descHtml = desc
+            ? `<div class="ip-desc">${desc}</div>`
+            : '';
+
+        panel.innerHTML = `
+            <div class="ip-header">
+                <div class="ip-title-row">
+                    <span class="ip-badge" style="background:${color}">${status}</span>
+                    <span class="ip-title">${skillData.skillName}</span>
+                </div>
+                <button class="ip-close" id="ip-close-btn">&times;</button>
+            </div>
+            <div class="ip-body">
+                ${descHtml}
+                <div class="ip-grid">
+                    <span class="ip-label">Version</span>
+                    <span class="ip-value">${skillData.version}</span>
+
+                    <span class="ip-label">Host</span>
+                    <span class="ip-value">${skillData.hostHostname} (${skillData.hostIp || '—'})</span>
+
+                    <span class="ip-label">Port</span>
+                    <span class="ip-value">${skillData.port}</span>
+
+                    <span class="ip-label">Brain Area</span>
+                    <span class="ip-value">${skillData.brain_area}</span>
+
+                    <span class="ip-label">Deploy Target</span>
+                    <span class="ip-value">${skillData.deploy_target}</span>
+
+                    <span class="ip-label">Last Heartbeat</span>
+                    <span class="ip-value">${freshnessText}</span>
+                </div>
+                <div class="ip-section">
+                    <div class="ip-section-title">Dependencies</div>
+                    <div class="ip-deps">${depsHtml}</div>
+                </div>
+            </div>
+        `;
+
+        panel.classList.remove('hidden');
+        document.getElementById('ip-close-btn')?.addEventListener('click', () => this._hidePanel());
+    }
+
+    /**
+     * Show the machine info panel (HTML overlay).
+     */
+    _showMachinePanel(machineData) {
+        const panel = document.getElementById('info-panel');
+        if (!panel) return;
+
+        const status = this._normalizeStatus(machineData.status);
+        const statusColors = {
+            UP: '#00ff88', WORKING: '#00d4ff', DOWN: '#ff3344',
+            ERROR: '#ff8800', UNKNOWN: '#666666',
+        };
+        const color = statusColors[status] || '#666666';
+
+        // Metrics
+        const metrics = machineData.metrics || {};
+        const cpu = metrics.cpu_percent != null ? `${metrics.cpu_percent.toFixed(1)}%` : '—';
+        const ram = metrics.ram_percent != null ? `${metrics.ram_percent.toFixed(1)}%` : '—';
+        const disk = metrics.disk_percent != null ? `${metrics.disk_percent.toFixed(1)}%` : '—';
+
+        // Last seen
+        let lastSeenText = '—';
+        if (machineData.last_seen) {
+            const ageSec = Math.floor(Date.now() / 1000 - machineData.last_seen);
+            if (ageSec < 60) lastSeenText = `${ageSec}s ago`;
+            else if (ageSec < 3600) lastSeenText = `${Math.floor(ageSec / 60)}m ago`;
+            else lastSeenText = `${Math.floor(ageSec / 3600)}h ago`;
+        }
+
+        // Machine type icon
+        const typeIcons = {
+            core: 'Icosahedron', forge: 'Torus', heart: 'Cube',
+            network: 'Sphere', proxy_target: 'Sphere',
+        };
+        const typeIcon = typeIcons[machineData.machine_type] || 'Sphere';
+
+        // Incoherences
+        let incoherencesHtml = '';
+        if (machineData.incoherences && machineData.incoherences.length > 0) {
+            incoherencesHtml = `
+                <div class="ip-section">
+                    <div class="ip-section-title" style="color:#ff8800">Incoherences</div>
+                    <div class="ip-incoherences">
+                        ${machineData.incoherences.map(inc => `<div class="ip-inc-item">${inc}</div>`).join('')}
+                    </div>
+                </div>`;
+        }
+
+        // Skills list
+        const skills = machineData.local_skills || [];
+        let skillsHtml = '<div style="color:#555; font-size:11px; padding:4px 0;">No skills deployed</div>';
+        if (skills.length > 0) {
+            skillsHtml = skills.map(s => {
+                const sStatus = this._normalizeSkillStatus(s);
+                const sColor = this._getSkillStatusCSSColor(sStatus);
+                return `<div class="ip-skill-row">
+                    <span style="color:${sColor}; font-size:9px;">&#9679;</span>
+                    <span class="ip-skill-name">${s.name}</span>
+                    <span class="ip-skill-status" style="color:${sColor}">${sStatus}</span>
+                </div>`;
+            }).join('');
+        }
+
+        panel.innerHTML = `
+            <div class="ip-header">
+                <div class="ip-title-row">
+                    <span class="ip-badge" style="background:${color}">${status}</span>
+                    <span class="ip-title">${machineData.hostname}</span>
+                </div>
+                <button class="ip-close" id="ip-close-btn">&times;</button>
+            </div>
+            <div class="ip-body">
+                <div class="ip-grid">
+                    <span class="ip-label">IP</span>
+                    <span class="ip-value" style="font-family:monospace">${machineData.ip || '—'}</span>
+
+                    <span class="ip-label">Type</span>
+                    <span class="ip-value">${machineData.machine_type} (${typeIcon})</span>
+
+                    <span class="ip-label">Platform</span>
+                    <span class="ip-value">${machineData.platform}</span>
+
+                    <span class="ip-label">Heart Status</span>
+                    <span class="ip-value" style="color:${color}">${machineData.heart_status || '—'}</span>
+
+                    <span class="ip-label">Heart Version</span>
+                    <span class="ip-value">${machineData.heart_version}</span>
+
+                    <span class="ip-label">Last Seen</span>
+                    <span class="ip-value">${lastSeenText}</span>
+                </div>
+                <div class="ip-section">
+                    <div class="ip-section-title">Metrics</div>
+                    <div class="ip-metrics">
+                        <div class="ip-metric"><span class="ip-metric-label">CPU</span><span class="ip-metric-value">${cpu}</span></div>
+                        <div class="ip-metric"><span class="ip-metric-label">RAM</span><span class="ip-metric-value">${ram}</span></div>
+                        <div class="ip-metric"><span class="ip-metric-label">Disk</span><span class="ip-metric-value">${disk}</span></div>
+                    </div>
+                </div>
+                <div class="ip-section">
+                    <div class="ip-section-title">Skills (${skills.length})</div>
+                    <div class="ip-skills-list">${skillsHtml}</div>
+                </div>
+                ${incoherencesHtml}
+            </div>
+        `;
+
+        panel.classList.remove('hidden');
+        document.getElementById('ip-close-btn')?.addEventListener('click', () => this._hidePanel());
+    }
+
+    /**
+     * Hide the info panel.
+     */
+    _hidePanel() {
+        const panel = document.getElementById('info-panel');
+        if (panel) panel.classList.add('hidden');
+
+        // Also hide old machine panel
+        const mp = document.getElementById('machine-panel');
+        if (mp) mp.classList.add('hidden');
     }
 
     /**
      * Highlight selected machine.
-     *
-     * Args:
-     *     nodeId: Machine node ID
      */
     setSelected(nodeId) {
         if (this.selectedId) {

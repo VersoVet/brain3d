@@ -1,5 +1,5 @@
 /**
- * Brain3D - Main Application (v5.0 - Single network view)
+ * Brain3D - Main Application (v6.0 - Skill satellites)
  */
 
 class Brain3DApp {
@@ -57,7 +57,14 @@ class Brain3DApp {
         wsClient.on('onMetricsUpdate', (data) => {
             if (this.state?.machines) {
                 const machine = this.state.machines.find((m) => m.node_id === data.node_id);
-                if (machine) machine.metrics = data.metrics;
+                if (machine) {
+                    machine.metrics = data.metrics;
+                    // Update machine mesh userData if panel is open
+                    const mesh = window.networkView?.meshes?.get(data.node_id);
+                    if (mesh) {
+                        mesh.userData.metrics = data.metrics;
+                    }
+                }
             }
         });
 
