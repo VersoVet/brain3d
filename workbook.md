@@ -2,6 +2,32 @@
 
 ---
 
+## v3.1.39 — 2026-12-24 — Mise à jour du composant brain3d vers la version 3.1.39 et correction de la norm
+
+**Commit**: `b75324a` | **Cible**: 10.0.0.44
+
+### Problème
+Mise à jour du composant brain3d vers la version 3.1.39 et correction de la normalisation de la réponse API /machines (map heart_status, skills, metrics, platform) afin d'assurer la cohérence des données dans le registre d'infrastructure.
+
+### Approche
+1. Bump de la version dans le manifest.json et ajout du tag de déploiement. 2. Refactorisation de src/data_client.py pour gérer la nouvelle structure de la réponse /machines et appliquer la normalisation requise. 3. Extension du merger (src/modules/data/merger.py) afin de mapper les nouveaux champs (heart_status, skills, metrics, platform). 4. Mise à jour de la documentation (workbook.md) pour refléter les changements fonctionnels et de déploiement.
+
+### Modifications
+- manifest.json : incrément de version (3.1.38 → 3.1.39) et mise à jour du champ de déploiement.
+- src/data_client.py : ajout de 40 lignes de logique de parsing et de normalisation, suppression de 4 lignes obsolètes.
+- src/modules/data/merger.py : ajout de 5 lignes pour mapper heart_status, skills, metrics, platform.
+- workbook.md : ajout de 25 lignes de documentation détaillant la nouvelle version, les changements d'API et les procédures de déploiement.
+
+### Résultats
+Déploiement effectué avec succès sur la cible 10.0.0.44. Le service rapporte health=OK et version=OK. La réponse /machines est désormais correctement normalisée et les nouveaux champs sont intégrés dans le flux de données.
+
+### Prochaines étapes
+Surveiller les logs pendant 48 h pour détecter d'éventuelles régressions, ajouter des tests unitaires couvrant la nouvelle logique de normalisation, planifier une revue de code pour optimiser le merger et envisager l'exposition de métriques supplémentaires dans le tableau de bord.
+
+*Généré par groq · 2026-12-24T18:00:21 · deploy*
+
+---
+
 ## v3.1.38 — 2026-12-24 — Après la mise à jour de la version du composant brain3d (3.1.37 → 3.1.38), le dé
 
 **Commit**: `17c7b27` | **Cible**: 10.0.0.44
