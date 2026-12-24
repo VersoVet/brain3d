@@ -257,25 +257,28 @@ def merge_machines_with_coherence(
             )
 
     for name, device in network_devices.items():
-        ip = device.get("ip", "")
-        if ip in seen_ips:
+        ip = device.get("ip") or ""
+        if not ip or ip in seen_ips:
             continue
 
-        machine = Machine(
-            node_id=name,
-            hostname=name,
-            ip=ip,
-            mac=device.get("mac"),
-            machine_type=MachineType.NETWORK,
-            status=Status.UP,
-            has_heart=False,
-            platform=device.get("os") or "network",
-            device_type=device.get("type", "network"),
-            role=device.get("role", ""),
-            wol_enabled=device.get("wol_enabled", False),
-            managed=device.get("managed", False),
-        )
-        machines.append(machine)
+        try:
+            machine = Machine(
+                node_id=name,
+                hostname=name,
+                ip=ip,
+                mac=device.get("mac"),
+                machine_type=MachineType.NETWORK,
+                status=Status.UP,
+                has_heart=False,
+                platform=device.get("os") or "network",
+                device_type=device.get("type", "network"),
+                role=device.get("role", ""),
+                wol_enabled=device.get("wol_enabled", False),
+                managed=device.get("managed", False),
+            )
+            machines.append(machine)
+        except Exception as e:
+            logger.warning(f"Skipping device {name}: {e}")
 
     logger.info(f"Total machines fusionnées: {len(machines)}")
     return machines
