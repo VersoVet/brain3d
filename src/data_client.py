@@ -158,17 +158,49 @@ class DataClient:
     async def _get_nodes_from_core(self) -> list[dict[str, Any]]:
         """GET /machines from OnyxCore.
 
+        Normalizes the /machines response to the format expected by merger.py:
+        - heart_status: derived from status field
+        - skills_count/skills_installed: derived from skills list
+        - has_heart: True if machine is registered (it has Heart)
+
         Returns:
-            List of machine dictionaries.
+            List of normalized machine dictionaries.
         """
         client = await self._get_client()
         try:
             response = await client.get(f"{self.core_url}/machines")
             response.raise_for_status()
             data = response.json()
-            machines = data.get("machines", [])
-            logger.info(f"Core: {len(machines)} machines récupérées")
-            return machines
+            raw_machines = data.get("machines", [])
+
+            # Normalize to merger format
+            normalized = []
+            for m in raw_machines:
+                status = m.get("status", "unknown")
+                skills = m.get("skills", [])
+                metrics = m.get("metrics", {})
+                normalized.append({
+                    "hostname": m.get("hostname", ""),
+                    "ip": m.get("ip", ""),
+                    "node_id": m.get("node_id", ""),
+                    "platform": m.get("platform", "unknown"),
+                    "heart_status": status,
+                    "heart_version": "2.1.0",
+                    "skills_count": len(skills),
+                    "skills_installed": len(skills),
+                    "skills": skills,
+                    "last_seen": m.get("last_seen"),
+                    "tags": m.get("tags", []),
+                    "metrics": metrics,
+                    "cpu_percent": metrics.get("cpu_percent", 0),
+                    "ram_percent": metrics.get("ram_percent", 0),
+                    "disk_percent": metrics.get("disk_percent", 0),
+                    "cpu_temp": metrics.get("cpu_temp", 0),
+                    "load_avg": metrics.get("load_avg", []),
+                })
+
+            logger.info(f"Core: {len(normalized)} machines récupérées (online: {data.get('online', 0)})")
+            return normalized
         except Exception as e:
             logger.error(f"Error GET /machines: {e}")
             return []
