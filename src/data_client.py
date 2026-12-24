@@ -156,21 +156,21 @@ class DataClient:
         )
 
     async def _get_nodes_from_core(self) -> list[dict[str, Any]]:
-        """GET /deploy/nodes from OnyxCore.
+        """GET /machines from OnyxCore.
 
         Returns:
-            List of node dictionaries.
+            List of machine dictionaries.
         """
         client = await self._get_client()
         try:
-            response = await client.get(f"{self.core_url}/deploy/nodes")
+            response = await client.get(f"{self.core_url}/machines")
             response.raise_for_status()
             data = response.json()
-            nodes = data.get("nodes", [])
-            logger.info(f"Core: {len(nodes)} nodes récupérés")
-            return nodes
+            machines = data.get("machines", [])
+            logger.info(f"Core: {len(machines)} machines récupérées")
+            return machines
         except Exception as e:
-            logger.error(f"Error GET /deploy/nodes: {e}")
+            logger.error(f"Error GET /machines: {e}")
             return []
 
     async def _get_skills_from_core(self) -> list[Skill]:
