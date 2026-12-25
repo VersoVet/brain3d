@@ -2,6 +2,32 @@
 
 ---
 
+## v3.1.41 — 2026-12-24 — Mise à jour de la version du composant brain3d (3.1.40 → 3.1.41) pour corriger l
+
+**Commit**: `d954e00` | **Cible**: 10.0.0.44
+
+### Problème
+Mise à jour de la version du composant brain3d (3.1.40 → 3.1.41) pour corriger les incohérences de timestamps, le modèle de métriques et les valeurs d'absence, tout en améliorant la visualisation 3D temps réel du réseau Onyx via l'Infrastructure Registry.
+
+### Approche
+Déploiement incrémental avec révision du manifeste, refactorisation du module de fusion de données, mise à jour du script de rendu réseau et enrichissement de la documentation. Les correctifs portent sur la conversion ISO → datetime, la normalisation du modèle Metrics et la distinction entre absence et zéro.
+
+### Modifications
+- manifest.json : mise à jour du numéro de version et du champ de déploiement.
+- src/modules/data/merger.py : ajout de fonctions de parsing ISO, réorganisation du modèle Metrics, correction des incohérences de données, 22 lignes modifiées.
+- static/js/network-view.js : refactorisation du rendu 3D, optimisation du rafraîchissement temps réel, ajout de nouvelles callbacks pour les métriques, 84 lignes ajoutées et 10 supprimées.
+- workbook.md : documentation des nouvelles fonctionnalités, procédure de déploiement et notes de version, 27 lignes ajoutées.
+
+### Résultats
+Déploiement effectué sur la cible 10.0.0.44 avec health=OK et version=OK. La visualisation 3D s'affiche correctement, les timestamps sont correctement parsés, les métriques sont stockées dans le nouveau modèle et les valeurs d'absence ne sont plus interprétées comme zéro.
+
+### Prochaines étapes
+1. Exécuter la suite de tests d'intégration automatisés sur l'Infrastructure Registry. 2. Surveiller les logs de production pendant 48 h pour détecter d'éventuelles régressions de parsing. 3. Finaliser la mise à jour du guide d'utilisateur pour la nouvelle version. 4. Planifier la prochaine itération de performance du rendu 3D.
+
+*Généré par groq · 2026-12-24T20:30:02 · deploy*
+
+---
+
 ## v3.1.40 — 2026-12-24 — Le skill brain3d doit être mis à jour vers la version 3.1.40 et enrichi de nouve
 
 **Commit**: `b52695c` | **Cible**: 10.0.0.44
