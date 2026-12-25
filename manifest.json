@@ -1,6 +1,6 @@
 {
   "name": "brain3d",
-  "version": "3.1.43",
+  "version": "3.1.44",
   "core": {
     "name": "brain3d",
     "type": "python",

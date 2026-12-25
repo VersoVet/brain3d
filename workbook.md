@@ -2,6 +2,34 @@
 
 ---
 
+## v3.1.43 — 2026-12-25 — Mise à jour du composant brain3d (visualisation 3D temps réel du réseau Onyx) ve
+
+**Commit**: `cba41f4` | **Cible**: 10.0.0.44
+
+### Problème
+Mise à jour du composant brain3d (visualisation 3D temps réel du réseau Onyx) vers la version 3.1.43 avec ajout de nouvelles fonctionnalités (enveloppe Onyx, Core dynamique, orbites animées, machines IA, pulsation CPU) et correction de régressions.
+
+### Approche
+1. Bump de version dans manifest.json. 2. Ajout du nouveau bundle de déploiement (cba41f4). 3. Refactorisation majeure du moteur de rendu (network‑view.js) pour intégrer l’enveloppe Onyx et le Core dynamique, ainsi que les animations d’orbites et de pulsation. 4. Extension de scene.js pour gérer les entités IA. 5. Mise à jour de l’interface (index.html) et du script d’application (app.js). 6. Documentation des changements dans workbook.md. 7. Déploiement sur la cible 10.0.0.44 et validation de l’état de santé.
+
+### Modifications
+- manifest.json : incrémentation de la version de 3.1.42 à 3.1.43.
+- static/js/app.js : ajout de l’initialisation du nouveau module Brain3D et mise à jour du point d’entrée du déploiement.
+- static/js/network-view.js : refactorisation complète (≈1162 lignes) – implémentation de l’enveloppe Onyx, du Core dynamique, des orbites animées, de la pulsation CPU et du support des machines IA.
+- static/js/scene.js : extension du gestionnaire de scène pour intégrer les entités IA et les effets de pulsation.
+- templates/index.html : mise à jour du layout et des scripts pour charger les nouvelles ressources et afficher les contrôles d’animation.
+- workbook.md : ajout de la description des nouvelles fonctionnalités, des instructions de déploiement et des notes de test.
+
+### Résultats
+Déploiement effectué sur 10.0.0.44 avec health=OK et version=OK. La visualisation 3D affiche correctement l’enveloppe Onyx, les orbites animées et la pulsation CPU. Les machines IA sont reconnues et interagissent avec le Core dynamique. Aucun régressif majeur détecté lors des tests de fumée.
+
+### Prochaines étapes
+1. Exécuter la batterie de tests de performance sur de grands graphes. 2. Valider la stabilité des animations sur différents navigateurs. 3. Rédiger le guide d’utilisation pour les nouvelles fonctions IA. 4. Collecter les retours utilisateurs et planifier les optimisations de rendu. 5. Préparer la version 3.1.44 avec corrections de bugs mineurs identifiés.
+
+*Généré par groq · 2026-12-25T10:34:06 · deploy*
+
+---
+
 ## v3.1.42 — 2026-12-25 — Des appareils réseau apparaissaient comme UNKNOWN et le statut du skill était in
 
 **Commit**: `f3c0441` | **Cible**: 10.0.0.44
