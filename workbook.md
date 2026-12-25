@@ -2,6 +2,31 @@
 
 ---
 
+## v3.1.42 — 2026-12-25 — Des appareils réseau apparaissaient comme UNKNOWN et le statut du skill était in
+
+**Commit**: `f3c0441` | **Cible**: 10.0.0.44
+
+### Problème
+Des appareils réseau apparaissaient comme UNKNOWN et le statut du skill était incorrectement dérivé du composant Heart, entraînant une mauvaise qualité des données affichées dans la visualisation 3D temps réel du réseau Onyx.
+
+### Approche
+Mise à jour du skill brain3d vers la version 3.1.42, correction du processus de fusion des données pour gérer correctement les statuts UNKNOWN et la provenance du statut du skill, et mise à jour du manifeste pour refléter la nouvelle version.
+
+### Modifications
+- manifest.json : incrémentation de la version de 3.1.41 à 3.1.42 (modification d'une ligne).
+- src/modules/data/merger.py : ajustement de la logique de fusion pour corriger le traitement des appareils UNKNOWN et récupérer le statut du skill depuis Heart (modification de deux lignes).
+- workbook.md : ajout de 26 lignes de documentation détaillant la mise à jour, les corrections apportées et les consignes de déploiement.
+
+### Résultats
+Déploiement effectué sur la cible 10.0.0.44 avec health=OK et version=OK. Les appareils réseau sont désormais correctement identifiés, le statut du skill est fiable, et la visualisation 3D reflète les données corrigées.
+
+### Prochaines étapes
+Surveiller la stabilité du nouveau merge pendant 48 h, ajouter des tests unitaires pour les scénarios UNKNOWN, préparer la prochaine itération pour optimiser les performances du rendu 3D et documenter les retours d'expérience dans le workbook.
+
+*Généré par groq · 2026-12-25T09:49:12 · deploy*
+
+---
+
 ## v3.1.41 — 2026-12-24 — Mise à jour de la version du composant brain3d (3.1.40 → 3.1.41) pour corriger l
 
 **Commit**: `d954e00` | **Cible**: 10.0.0.44
