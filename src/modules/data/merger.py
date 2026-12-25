@@ -285,7 +285,7 @@ def merge_machines_with_coherence(
                 ip=ip,
                 mac=device.get("mac"),
                 machine_type=MachineType.NETWORK,
-                status=Status.UP,
+                status=Status.UNKNOWN,
                 has_heart=False,
                 platform=device.get("os") or "network",
                 device_type=device.get("type", "network"),
