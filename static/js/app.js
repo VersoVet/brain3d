@@ -64,6 +64,8 @@ class Brain3DApp {
                     if (mesh) {
                         mesh.userData.metrics = data.metrics;
                     }
+                    // Forward to NetworkView for CPU pulsation
+                    window.networkView?.handleMetricsUpdate(data.node_id, data.metrics);
                 }
             }
         });

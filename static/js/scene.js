@@ -122,10 +122,17 @@ class Brain3DScene {
     _animate() {
         requestAnimationFrame(() => this._animate());
 
+        const time = performance.now();
+
         // Auto rotate
         if (this.autoRotate) {
             this.machinesGroup.rotation.y += CONFIG.ANIMATIONS.rotationSpeed;
             this.connectionsGroup.rotation.y += CONFIG.ANIMATIONS.rotationSpeed;
+        }
+
+        // NetworkView animations (orbits, pulsation, envelope rotation)
+        if (window.networkView) {
+            window.networkView.animate(time);
         }
 
         // Update controls
