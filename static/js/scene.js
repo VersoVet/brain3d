@@ -130,9 +130,10 @@ class Brain3DScene {
             this.connectionsGroup.rotation.y += CONFIG.ANIMATIONS.rotationSpeed;
         }
 
-        // NetworkView animations (orbits, pulsation, envelope rotation)
-        if (window.networkView) {
-            window.networkView.animate(time);
+        // Active view animations (orbits, pulsation, envelope rotation)
+        const activeView = app?._getActiveView();
+        if (activeView) {
+            activeView.animate(time);
         }
 
         // Update controls

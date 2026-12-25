@@ -20,6 +20,9 @@ class NetworkView {
         this.orbitTrails = new Map();     // nodeId -> Mesh (torus orbit trail)
         this.envelopeMesh = null;         // Global Onyx envelope
         this.coreWireframe = null;        // Core wireframe overlay
+        this.coreServiceMesh = null;      // Core service icosahedron (attached to host)
+        this.coreServiceLine = null;      // Glowing link host <-> Core service
+        this.coreServiceWireframe = null; // Core service wireframe overlay
 
         // Animation state
         this.orbitingSkills = [];         // {mesh, centerX, centerY, centerZ, radius, speed, angle, yOffset, lineKey, hostNodeId}
@@ -113,6 +116,25 @@ class NetworkView {
             this.coreWireframe.material.dispose();
             this.coreWireframe = null;
         }
+        // Remove Core service volume
+        if (this.coreServiceMesh) {
+            this.scene3d.machinesGroup.remove(this.coreServiceMesh);
+            this.coreServiceMesh.geometry.dispose();
+            this.coreServiceMesh.material.dispose();
+            this.coreServiceMesh = null;
+        }
+        if (this.coreServiceLine) {
+            this.scene3d.connectionsGroup.remove(this.coreServiceLine);
+            this.coreServiceLine.geometry.dispose();
+            this.coreServiceLine.material.dispose();
+            this.coreServiceLine = null;
+        }
+        if (this.coreServiceWireframe) {
+            this.scene3d.machinesGroup.remove(this.coreServiceWireframe);
+            this.coreServiceWireframe.geometry.dispose();
+            this.coreServiceWireframe.material.dispose();
+            this.coreServiceWireframe = null;
+        }
 
         this.meshes.forEach((mesh) => {
             this.scene3d.machinesGroup.remove(mesh);
@@ -203,10 +225,11 @@ class NetworkView {
 
     /**
      * Classify a machine into a render type.
-     * Returns: 'core' | 'forge' | 'ai' | 'heart' | 'network'
+     * Core host machines are classified by their underlying type (heart/forge/etc),
+     * NOT as 'core'. The Core service icosahedron is rendered separately.
+     * Returns: 'forge' | 'ai' | 'heart' | 'network'
      */
     _classifyMachine(machine) {
-        if (this._isCoreMachine(machine)) return 'core';
         if (this._isForgeMachine(machine)) return 'forge';
         if (this._isAIMachine(machine)) return 'ai';
         const hasHeart = machine.has_heart || machine.machine_type === 'heart';
@@ -221,13 +244,13 @@ class NetworkView {
         const skillLookup = new Map();
         (skills || []).forEach(s => skillLookup.set(s.name, s));
 
-        // Classify all machines
+        // Classify all machines (Core hosts are classified by underlying type)
         const classified = machines.map(m => ({
             machine: m,
             type: this._classifyMachine(m),
+            hostsCore: this._isCoreMachine(m),
         }));
 
-        const coreMachines = classified.filter(c => c.type === 'core');
         const forgeMachines = classified.filter(c => c.type === 'forge');
         const aiMachines = classified.filter(c => c.type === 'ai');
         const heartMachines = classified.filter(c => c.type === 'heart');
@@ -236,22 +259,20 @@ class NetworkView {
         // 1. Create Onyx envelope (large translucent sphere)
         this._createOnyxEnvelope();
 
-        // 2. Core at center (0, 0, 0)
+        // Reference center for connection lines
         const corePos = new THREE.Vector3(0, 0, 0);
-        coreMachines.forEach(c => {
-            this._placeCoreMachine(c.machine, corePos, skillLookup);
-        });
 
-        // 3. Forge slightly elevated
+        // 2. Forge slightly elevated
         forgeMachines.forEach((c, i) => {
             const pos = new THREE.Vector3(0, 8, 0);
             if (forgeMachines.length > 1) {
                 pos.x = (i - (forgeMachines.length - 1) / 2) * 8;
             }
             this._placeMachine(c.machine, c.type, pos, corePos, skillLookup);
+            if (c.hostsCore) this._attachCoreServiceVolume(c.machine, pos);
         });
 
-        // 4. AI machines — cluster slightly offset
+        // 3. AI machines — cluster slightly offset
         const aiClusterCenter = new THREE.Vector3(-15, 4, -12);
         aiMachines.forEach((c, i) => {
             const angle = (i / Math.max(aiMachines.length, 1)) * Math.PI * 2;
@@ -262,9 +283,10 @@ class NetworkView {
                 aiClusterCenter.z + Math.sin(angle) * r
             );
             this._placeMachine(c.machine, c.type, pos, corePos, skillLookup);
+            if (c.hostsCore) this._attachCoreServiceVolume(c.machine, pos);
         });
 
-        // 5. Heart machines — distributed in a sphere (radius ~25)
+        // 4. Heart machines — distributed in a sphere (radius ~25)
         const heartRadius = 25;
         heartMachines.forEach((c, i) => {
             const count = heartMachines.length;
@@ -277,9 +299,10 @@ class NetworkView {
                 heartRadius * Math.sin(phi) * Math.sin(theta)
             );
             this._placeMachine(c.machine, c.type, pos, corePos, skillLookup);
+            if (c.hostsCore) this._attachCoreServiceVolume(c.machine, pos);
         });
 
-        // 6. Network devices — outer ring (radius ~40, y near 0)
+        // 5. Network devices — outer ring (radius ~40, y near 0)
         const netRadius = 40;
         networkDevices.forEach((c, i) => {
             const count = networkDevices.length;
@@ -290,6 +313,7 @@ class NetworkView {
                 Math.sin(angle) * netRadius
             );
             this._placeMachine(c.machine, c.type, pos, corePos, skillLookup);
+            if (c.hostsCore) this._attachCoreServiceVolume(c.machine, pos);
         });
     }
 
@@ -313,36 +337,73 @@ class NetworkView {
 
     // ─── Machine placement ──────────────────────────────────────────
 
-    _placeCoreMachine(machine, pos, skillLookup) {
-        // Main icosahedron
-        const mesh = this._createMeshForType(machine, 'core');
-        mesh.position.copy(pos);
-        this.scene3d.machinesGroup.add(mesh);
-        this.meshes.set(machine.node_id, mesh);
+    /**
+     * Attach a Core service icosahedron near the host machine.
+     * The Core orbits/perches on top of the host, connected by a glowing line.
+     */
+    _attachCoreServiceVolume(machine, hostPos) {
+        const coreOffset = new THREE.Vector3(0, 5, 0); // Perched on top
+        const corePos = hostPos.clone().add(coreOffset);
 
-        // Wireframe overlay
-        const wireGeom = new THREE.IcosahedronGeometry(5.3, 1);
+        // Core service icosahedron (smaller than old full-Core)
+        const geometry = new THREE.IcosahedronGeometry(2.5, 1);
+        const material = new THREE.MeshPhongMaterial({
+            color: 0x00d4aa,
+            emissive: 0x00d4aa,
+            emissiveIntensity: 0.5,
+            transparent: false,
+            opacity: 1.0,
+        });
+        this.coreServiceMesh = new THREE.Mesh(geometry, material);
+        this.coreServiceMesh.position.copy(corePos);
+        this.coreServiceMesh.userData = {
+            nodeId: `core-service:${machine.node_id}`,
+            nodeType: 'machine',
+            hostname: 'onyx-core',
+            ip: machine.ip,
+            machine_type: 'core',
+            renderType: 'core',
+            isCore: true,
+            hostNodeId: machine.node_id,
+            hostHostname: machine.hostname,
+            status: machine.status,
+            heart_status: machine.heart_status || machine.status,
+            metrics: machine.metrics || {},
+            local_skills: [],
+        };
+        this.scene3d.machinesGroup.add(this.coreServiceMesh);
+
+        // Wireframe overlay for Core service
+        const wireGeom = new THREE.IcosahedronGeometry(2.7, 1);
         const wireMat = new THREE.MeshBasicMaterial({
             color: 0x00d4aa,
             wireframe: true,
             transparent: true,
             opacity: 0.3,
         });
-        this.coreWireframe = new THREE.Mesh(wireGeom, wireMat);
-        this.coreWireframe.position.copy(pos);
-        this.scene3d.machinesGroup.add(this.coreWireframe);
+        this.coreServiceWireframe = new THREE.Mesh(wireGeom, wireMat);
+        this.coreServiceWireframe.position.copy(corePos);
+        this.scene3d.machinesGroup.add(this.coreServiceWireframe);
 
-        // Label
-        const label = this._createLabel(machine.hostname);
-        label.position.set(pos.x, pos.y + 8, pos.z);
+        // Label for Core service
+        const label = this._createLabel('Core');
+        label.position.set(corePos.x, corePos.y + 4, corePos.z);
+        label.scale.set(8, 1.5, 1);
         this.scene3d.machinesGroup.add(label);
-        this.labels.set(machine.node_id, label);
 
-        // CPU pulsation tracking
-        this._trackCPUPulse(machine, mesh);
-
-        // Skill satellites
-        this._createSkillSatellites(machine, pos, 5, skillLookup);
+        // Glowing connection line from host to Core service
+        const lineGeom = new THREE.BufferGeometry().setFromPoints([
+            hostPos.clone(),
+            corePos.clone(),
+        ]);
+        const lineMat = new THREE.LineBasicMaterial({
+            color: 0x00d4aa,
+            opacity: 0.6,
+            transparent: true,
+            linewidth: 2,
+        });
+        this.coreServiceLine = new THREE.Line(lineGeom, lineMat);
+        this.scene3d.connectionsGroup.add(this.coreServiceLine);
     }
 
     _placeMachine(machine, type, pos, corePos, skillLookup) {
@@ -438,9 +499,13 @@ class NetworkView {
             platform: machine.platform || '',
             local_skills: machine.local_skills || [],
             status: machine.status,
+            has_heart: machine.has_heart || false,
             heart_status: machine.heart_status || machine.status,
             heart_version: machine.heart_version || '',
             metrics: machine.metrics || {},
+            cpu_percent: machine.cpu_percent,
+            ram_percent: machine.ram_percent,
+            disk_percent: machine.disk_percent,
             last_seen: machine.last_seen || null,
             incoherences: machine.incoherences || [],
             isCore: type === 'core',
@@ -466,9 +531,12 @@ class NetworkView {
     _trackCPUPulse(machine, mesh) {
         const metrics = machine.metrics || {};
         const cpu = metrics.cpu_percent || 0;
+        const hasHeart = machine.has_heart || false;
+        // P0.2: Only pulse machines with real metrics (cpu > 0, or has_heart with recent data)
+        // Machines without Heart should never pulse (no data source)
         this.machinePulses.set(machine.node_id, {
             mesh: mesh,
-            cpuPercent: cpu,
+            cpuPercent: (cpu > 0 || hasHeart) ? cpu : -1,  // -1 = no data, skip pulsation
             baseScale: mesh.scale.clone(),
         });
     }
@@ -603,10 +671,16 @@ class NetworkView {
             this.envelopeMesh.rotation.x += 0.0001;
         }
 
-        // 2. Rotate Core wireframe overlay
+        // 2. Rotate Core wireframe overlay (legacy)
         if (this.coreWireframe) {
             this.coreWireframe.rotation.y += 0.002;
             this.coreWireframe.rotation.x += 0.001;
+        }
+
+        // 2b. Rotate Core service wireframe
+        if (this.coreServiceWireframe) {
+            this.coreServiceWireframe.rotation.y += 0.003;
+            this.coreServiceWireframe.rotation.x += 0.0015;
         }
 
         // 3. Orbiting skills — move along circular orbit
@@ -652,9 +726,10 @@ class NetworkView {
             }
         }
 
-        // 6. CPU-based machine pulsation
+        // 6. CPU-based machine pulsation (P0.2: skip machines without real metrics)
         this.machinePulses.forEach((data) => {
             const cpu = data.cpuPercent;
+            if (cpu < 0) return;  // no data (no Heart), skip entirely
             if (cpu <= 5) return; // idle, no pulse
 
             let amplitude, freq;
@@ -980,20 +1055,22 @@ class NetworkView {
         const status = skillData.status || 'UNKNOWN';
         const color = this._getSkillStatusCSSColor(status);
 
-        let freshnessText = '';
+        let freshnessText = 'never';
         if (skillData.last_heartbeat) {
             const ts = typeof skillData.last_heartbeat === 'string'
                 ? new Date(skillData.last_heartbeat).getTime() / 1000
                 : skillData.last_heartbeat;
-            if (!isNaN(ts)) {
+            if (!isNaN(ts) && ts > 0) {
                 const ageSec = Math.floor(Date.now() / 1000 - ts);
-                if (ageSec < 0) freshnessText = 'just now';
-                else if (ageSec < 60) freshnessText = `${ageSec}s ago`;
-                else if (ageSec < 3600) freshnessText = `${Math.floor(ageSec / 60)}m ago`;
-                else if (ageSec < 86400) freshnessText = `${Math.floor(ageSec / 3600)}h ago`;
-                else freshnessText = `${Math.floor(ageSec / 86400)}d ago`;
-            } else {
-                freshnessText = 'unknown';
+                const absTime = new Date(ts * 1000);
+                const absStr = absTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+                let relStr;
+                if (ageSec < 0) relStr = 'just now';
+                else if (ageSec < 60) relStr = `${ageSec}s ago`;
+                else if (ageSec < 3600) relStr = `${Math.floor(ageSec / 60)}m ago`;
+                else if (ageSec < 86400) relStr = `${Math.floor(ageSec / 3600)}h ago`;
+                else relStr = `${Math.floor(ageSec / 86400)}d ago`;
+                freshnessText = `${relStr} (${absStr})`;
             }
         }
 
@@ -1061,25 +1138,41 @@ class NetworkView {
         const color = statusColors[status] || '#666666';
 
         const metrics = machineData.metrics || {};
-        const cpuVal = machineData.cpu_percent || metrics.cpu_percent;
-        const ramVal = machineData.ram_percent || metrics.ram_percent;
-        const diskVal = machineData.disk_percent || metrics.disk_percent;
-        const cpu = (cpuVal != null && cpuVal > 0) ? `${Number(cpuVal).toFixed(1)}%` : '';
-        const ram = (ramVal != null && ramVal > 0) ? `${Number(ramVal).toFixed(1)}%` : '';
-        const disk = (diskVal != null && diskVal > 0) ? `${Number(diskVal).toFixed(1)}%` : '';
+        const hasHeart = machineData.heart_status && machineData.heart_status !== 'unknown';
+        const cpuVal = (machineData.cpu_percent != null) ? machineData.cpu_percent : (metrics.cpu_percent != null ? metrics.cpu_percent : null);
+        const ramVal = (machineData.ram_percent != null) ? machineData.ram_percent : (metrics.ram_percent != null ? metrics.ram_percent : null);
+        const diskVal = (machineData.disk_percent != null) ? machineData.disk_percent : (metrics.disk_percent != null ? metrics.disk_percent : null);
 
-        let lastSeenText = '';
+        // P0.2: absent != zero — distinguish real zero from no data
+        const _fmtMetric = (val) => {
+            if (val == null) return '\u2014';           // null/undefined -> dash
+            if (val > 0) return `${Number(val).toFixed(1)}%`;
+            // val == 0: show "0.0%" only if machine has Heart (could be real idle)
+            return hasHeart ? '0.0%' : '\u2014';
+        };
+        const cpu = _fmtMetric(cpuVal);
+        const ram = _fmtMetric(ramVal);
+        const disk = _fmtMetric(diskVal);
+
+        // P0.4: Timestamps — relative + absolute, stale warning, never instead of NaN
+        let lastSeenText = 'never';
+        let lastSeenStale = false;
         if (machineData.last_seen) {
             const ts = typeof machineData.last_seen === 'string'
                 ? new Date(machineData.last_seen).getTime() / 1000
                 : machineData.last_seen;
-            if (!isNaN(ts)) {
+            if (!isNaN(ts) && ts > 0) {
                 const ageSec = Math.floor(Date.now() / 1000 - ts);
-                if (ageSec < 0) lastSeenText = 'just now';
-                else if (ageSec < 60) lastSeenText = `${ageSec}s ago`;
-                else if (ageSec < 3600) lastSeenText = `${Math.floor(ageSec / 60)}m ago`;
-                else if (ageSec < 86400) lastSeenText = `${Math.floor(ageSec / 3600)}h ago`;
-                else lastSeenText = `${Math.floor(ageSec / 86400)}d ago`;
+                const absTime = new Date(ts * 1000);
+                const absStr = absTime.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+                let relStr;
+                if (ageSec < 0) relStr = 'just now';
+                else if (ageSec < 60) relStr = `${ageSec}s ago`;
+                else if (ageSec < 3600) relStr = `${Math.floor(ageSec / 60)}m ago`;
+                else if (ageSec < 86400) relStr = `${Math.floor(ageSec / 3600)}h ago`;
+                else relStr = `${Math.floor(ageSec / 86400)}d ago`;
+                lastSeenText = `${relStr} (${absStr})`;
+                if (ageSec > 300) lastSeenStale = true;  // > 5 minutes
             }
         }
 
@@ -1167,7 +1260,7 @@ class NetworkView {
                     <span class="ip-value">${machineData.heart_version || ''}</span>
 
                     <span class="ip-label">Last Seen</span>
-                    <span class="ip-value">${lastSeenText}</span>
+                    <span class="ip-value"${lastSeenStale ? ' style="color:#ff8800"' : ''}>${lastSeenText}${lastSeenStale ? ' &#9888;' : ''}</span>
                 </div>
                 <div class="ip-section">
                     <div class="ip-section-title">Metrics</div>
