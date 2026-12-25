@@ -15,7 +15,6 @@ from src.config import CORE_URL, NETWORK_INVENTORY_URL, Status
 from src.models import NetworkState, Skill
 from src.modules.data.area_builder import extract_areas
 from src.modules.data.merger import (
-    build_expected_skills_by_node,
     merge_machines_with_coherence,
 )
 
@@ -72,11 +71,10 @@ class DataClient:
             NetworkState with aggregated data.
         """
         # Fetch from all sources in parallel
-        core_nodes, core_skills, network_devices, deploy_matrix = await asyncio.gather(
+        core_nodes, core_skills, network_devices = await asyncio.gather(
             self._get_nodes_from_core(),
             self._get_skills_from_core(),
             self._get_devices_from_network_inventory(),
-            self._get_deploy_matrix_from_core(),
             return_exceptions=True,
         )
 
@@ -90,9 +88,6 @@ class DataClient:
         if isinstance(network_devices, Exception):
             logger.error(f"Error fetching network inventory: {network_devices}")
             network_devices = {}
-        if isinstance(deploy_matrix, Exception):
-            logger.error(f"Error fetching deploy matrix: {deploy_matrix}")
-            deploy_matrix = {}
 
         # Query each Heart for local skills (try all nodes with an IP)
         heart_queries = {}
@@ -110,9 +105,6 @@ class DataClient:
             heart_skills_by_node = dict(zip(hostnames, results, strict=False))
         else:
             heart_skills_by_node = {}
-
-        # Build expected skills matrix
-        expected_by_node = build_expected_skills_by_node(deploy_matrix)
 
         # Check real skill statuses via /health endpoints (parallel, 2s timeout)
         if core_skills:
@@ -132,7 +124,6 @@ class DataClient:
             core_nodes,
             network_devices,
             heart_skills_by_node,
-            expected_by_node,
             self._parse_datetime,
             skills_by_host_ip,
         )
@@ -233,21 +224,6 @@ class DataClient:
         except Exception as e:
             logger.error(f"Error GET /skills: {e}")
             return []
-
-    async def _get_deploy_matrix_from_core(self) -> dict[str, Any]:
-        """GET /deploy/matrix from OnyxCore.
-
-        Returns:
-            Deployment matrix dictionary.
-        """
-        client = await self._get_client()
-        try:
-            response = await client.get(f"{self.core_url}/deploy/matrix")
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Error GET /deploy/matrix: {e}")
-            return {}
 
     async def _query_heart(self, ip: str) -> dict[str, Any]:
         """Query Heart on specific IP for local skills.

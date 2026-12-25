@@ -12,37 +12,6 @@ from src.models import Incoherence, LocalSkill, Machine, MachineType, Metrics, S
 logger = logging.getLogger(__name__)
 
 
-def build_expected_skills_by_node(
-    deploy_matrix: dict[str, Any],
-) -> dict[str, list[str]]:
-    """Build list of expected skills per node from deployment matrix.
-
-    Args:
-        deploy_matrix: Deployment matrix from OnyxCore.
-
-    Returns:
-        Dictionary mapping node_id to list of expected skill names.
-    """
-    expected_by_node: dict[str, list[str]] = {}
-
-    matrix = deploy_matrix.get("matrix", {})
-
-    for skill_id, nodes in matrix.items():
-        if not isinstance(nodes, dict):
-            continue
-        for node_id, deployment in nodes.items():
-            if isinstance(deployment, dict) and deployment.get("status") in (
-                "installed",
-                "running",
-            ):
-                skill_name = deployment.get("skill_name") or skill_id.split("/")[-1]
-                if node_id not in expected_by_node:
-                    expected_by_node[node_id] = []
-                expected_by_node[node_id].append(skill_name)
-
-    return expected_by_node
-
-
 def parse_heart_skills(heart_data: dict[str, Any]) -> list[LocalSkill]:
     """Parse skills returned by Heart into LocalSkill models.
 
@@ -155,7 +124,6 @@ def merge_machines_with_coherence(
     core_nodes: list[dict[str, Any]],
     network_devices: dict[str, dict[str, Any]],
     heart_skills_by_node: dict[str, Any],
-    expected_by_node: dict[str, list[str]],
     parse_datetime: Any,
     skills_by_host_ip: dict[str, list[Any]] | None = None,
 ) -> list[Machine]:
@@ -165,7 +133,6 @@ def merge_machines_with_coherence(
         core_nodes: Nodes from OnyxCore.
         network_devices: Devices from network inventory.
         heart_skills_by_node: Skills indexed by hostname from Heart queries.
-        expected_by_node: Expected skills per node from deployment matrix.
         parse_datetime: Function to parse datetime strings.
         skills_by_host_ip: Skills from Core registry indexed by host IP (fallback).
 
@@ -218,9 +185,10 @@ def merge_machines_with_coherence(
                     f"{hostname}: {len(local_skills)} skills from Core registry (Heart not reachable)"
                 )
 
-        expected_skills = expected_by_node.get(ip, []) or expected_by_node.get(
-            hostname, []
-        )
+        # Build expected skills from Core registry (skills registered on this IP)
+        expected_skills = []
+        if skills_by_host_ip:
+            expected_skills = [s.name for s in skills_by_host_ip.get(ip, [])]
 
         incoherences = detect_incoherences(hostname, local_skills, expected_skills)
         is_coherent = len(incoherences) == 0
